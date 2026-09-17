@@ -1,0 +1,44 @@
+{
+  "name": "opencode-bru-usage",
+  "version": "0.1.0",
+  "description": "BlueRegionUsage integration for opencode: usage KPIs in the TUI sidebar, /usage command, bru_usage tool and quota alerts",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./dist/server.js",
+  "exports": {
+    ".": "./dist/server.js",
+    "./server": "./dist/server.js",
+    "./tui": "./dist/tui.js"
+  },
+  "files": [
+    "dist",
+    "command",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "prepare": "node build.mjs"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "blueregion",
+    "usage",
+    "llm"
+  ],
+  "devDependencies": {
+    "@babel/core": "^7.28.0",
+    "@babel/preset-typescript": "^7.27.1",
+    "@opencode-ai/plugin": "^1.18.31",
+    "@opentui/core": "^0.5.11",
+    "@opentui/solid": "^0.5.11",
+    "@types/node": "^24.13.5",
+    "babel-preset-solid": "^1.9.12",
+    "solid-js": "^1.9.12",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "zod": "^4.1.8"
+  }
+}
