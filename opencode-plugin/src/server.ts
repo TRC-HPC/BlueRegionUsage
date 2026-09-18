@@ -77,7 +77,7 @@ async function quotaAlert(client: any, options: Record<string, unknown> | undefi
     lastToastLevel = level
     await showToast(
       client,
-      over ? "蓝区用量告警" : "蓝区用量提醒",
+      over ? "蓝区火山用量告警" : "蓝区火山用量提醒",
       over
         ? `${label} Credit ${creditText(worst.credit)} 已超${label}限额 ${creditText(worst.limit)}（${pct.toFixed(0)}%）`
         : `${label} Credit ${creditText(worst.credit)} / ${label}限额 ${creditText(worst.limit)}（${pct.toFixed(0)}%）`,
@@ -213,10 +213,10 @@ export const BruUsageServer: Plugin = async ({ client }, options) => {
         }
         const { ok, config, missing } = resolveConfig(options)
         if (!ok) {
-          return `蓝区用量未配置：缺少 ${missing.join("、")}。\n` +
-            `推荐：在项目的 opencode.json 里配置与网关同源的 provider（含 options.apiKey），插件会自动识别为用量身份。\n` +
+          return `蓝区火山用量未配置：缺少 ${missing.join("、")}。\n` +
+            `推荐：在项目的 opencode.json 里配置蓝区火山网关同源的 provider（含 options.apiKey），插件会自动识别为用量身份。\n` +
             `也可以：export BRU_API_KEY="你的Key" 后启动 opencode，或让 agent 执行 bru_usage {"action":"login","apiKey":"你的Key"}。\n` +
-            `baseUrl 为团队共享配置（plugin options 或环境变量 BRU_BASE_URL，不含 /v1 后缀）。`
+            `baseUrl 已内置火山网关默认值（options / 环境变量 BRU_BASE_URL 仅用于覆盖，如 mock 联调）。`
         }
         const window: UsageWindow = WINDOWS.includes(args.window as UsageWindow)
           ? (args.window as UsageWindow)

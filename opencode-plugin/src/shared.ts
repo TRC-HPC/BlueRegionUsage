@@ -28,6 +28,9 @@ export class BruError extends Error {
 
 const TIMEOUT_MS = 10_000
 
+/** 蓝区火山网关（唯一部署了 usage ops API 的网关，内置为默认 baseUrl；options/env 可覆盖用于 mock 联调） */
+export const DEFAULT_GATEWAY_BASE_URL = "https://st8tp3ajl0df3n8b8l8qu.apigateway-cn-beijing.volceapi.com"
+
 function pick(...vals: unknown[]): unknown {
   for (const v of vals) {
     if (v !== undefined && v !== null && v !== "") return v
@@ -179,16 +182,16 @@ export function providerIdentityFor(gatewayBase: string): { apiKey: string; prov
  * 解析插件配置。优先级：
  *   apiKey：用户配置文件 > 环境变量 > 项目/全局 opencode.json 的网关同源 provider key > plugin options
  *   限额：用户配置文件 > 环境变量 > plugin options
- *   baseUrl：plugin options > 环境变量（团队共享的基础设施）
+ *   baseUrl：plugin options > 环境变量 > 内置火山网关默认值（ops API 仅部署于该网关）
  * options 同时接受 baseUrl / gatewayBaseUrl 两种键名。
- * 未配置网关或 Key 时 ok=false（调用方据此显示指引或直接跳过）。
+ * 未配置 Key 时 ok=false（调用方据此显示指引或直接跳过）。
  */
 export function resolveConfig(options?: Record<string, unknown>): { ok: boolean; config: BruConfig; missing: string[] } {
   const env = (typeof process !== "undefined" && process.env) || {}
   const opts = options || {}
   const user = readUserBruConfig()
   const baseUrl = String(
-    pick(opts.baseUrl, opts.gatewayBaseUrl, env.BRU_BASE_URL, env.BRU_GATEWAY_BASE_URL) || "",
+    pick(opts.baseUrl, opts.gatewayBaseUrl, env.BRU_BASE_URL, env.BRU_GATEWAY_BASE_URL, DEFAULT_GATEWAY_BASE_URL) || "",
   ).replace(/\/+$/, "")
   const fromProvider = providerIdentityFor(baseUrl)
   const apiKey = String(pick(user.apiKey, env.BRU_API_KEY, fromProvider?.apiKey, opts.apiKey) || "")

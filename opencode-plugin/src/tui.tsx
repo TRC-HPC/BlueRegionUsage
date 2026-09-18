@@ -1,7 +1,7 @@
 /**
  * opencode-bru-usage · TUI 插件入口
- * 在会话侧栏渲染蓝区（BlueRegionUsage）token 用量 KPI：
- *   蓝区 token 用量
+ * 在会话侧栏渲染蓝区火山网关（BlueRegionUsage）token 用量 KPI：
+ *   蓝区火山 token 用量
  *   24.7M tokens
  *   请求 173 · 缓存 96.5%
  *
@@ -100,7 +100,7 @@ function BruUsageWidget(props: { api: any; options?: Record<string, unknown> }) 
 
   return (
     <box flexDirection="column" gap={1} flexShrink={0}>
-      <text fg={theme().text}>蓝区 token 用量</text>
+      <text fg={theme().text}>蓝区火山 token 用量</text>
       {(() => {
         const s = state()
         if (s.status === "unconfigured") {

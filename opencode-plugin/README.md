@@ -1,6 +1,9 @@
 # opencode-bru-usage
 
-[BlueRegionUsage](../) 的 [opencode](https://opencode.ai) 插件：在 TUI 会话侧栏常驻显示你的个人 LLM API 用量 KPI，并内建命令、工具与限额告警。
+[BlueRegionUsage](../) 的 [opencode](https://opencode.ai) 插件：在 TUI 会话侧栏常驻显示你在**蓝区火山网关**的个人 LLM API 用量 KPI，并内建命令、工具与限额告警。
+
+> 网关 baseUrl 已内置（usage ops API 仅部署于蓝区火山网关），通常**只需关心个人 Key 的来源**；
+> options / 环境变量仍可覆盖 baseUrl（用于 mock 联调等场景）。
 
 ## 目录
 
@@ -21,7 +24,7 @@
 侧栏 KPI 卡片（每 10 分钟自动刷新）：
 
 ```
-蓝区 token 用量
+蓝区火山 token 用量
 
 31.9M tokens
 请求 231 · 缓存 96.2%
@@ -98,9 +101,9 @@ opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # 全局（写入 
 
 ### 1. baseUrl 与限额（团队共享）
 
-`baseUrl` 为网关域根，**不含 `/v1` 后缀**（插件内部自动拼接 `/v1/usage/...`）。
+`baseUrl` **已内置蓝区火山网关默认值**（ops API 仅部署于该网关，其他地址不支持），正常情况无需配置；options / 环境变量仍可覆盖（如 mock 联调，值需为网关域根、不含 `/v1` 后缀）。
 
-**plugin options**（`opencode.json` 与 `tui.json` 的 plugin 数组需同时配置）：
+**plugin options**（`opencode.json` 与 `tui.json` 的 plugin 数组需同时配置，`baseUrl` 可省略）：
 
 ```json
 {
@@ -108,7 +111,6 @@ opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # 全局（写入 
     [
       "opencode-bru-usage",
       {
-        "baseUrl": "https://你的网关域名",
         "dailyCreditLimit": 150,
         "weeklyCreditLimit": 500,
         "monthlyCreditLimit": 1000,
@@ -125,7 +127,7 @@ opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # 全局（写入 
 
 | 环境变量 | 说明 |
 |---|---|
-| `BRU_BASE_URL`（或 `BRU_GATEWAY_BASE_URL`） | 网关域根 |
+| `BRU_BASE_URL`（或 `BRU_GATEWAY_BASE_URL`） | 覆盖网关地址（可选，默认已内置火山网关） |
 | `BRU_DAILY_CREDIT_LIMIT` | 日 Credit 限额（可选，不设则不显示日进度条/不告警） |
 | `BRU_WEEKLY_CREDIT_LIMIT` | 周 Credit 限额（可选） |
 | `BRU_MONTHLY_CREDIT_LIMIT` | 月 Credit 限额（可选） |
@@ -187,7 +189,7 @@ agent 会调用 `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":1
 |---|---|
 | `apiKey` | 用户文件 > 环境变量 > 项目/全局 opencode.json provider（网关同源自动识别）> plugin options |
 | 各项限额 | 用户文件 > 环境变量 > plugin options |
-| `baseUrl` | plugin options > 环境变量 `BRU_BASE_URL` |
+| `baseUrl` | plugin options > 环境变量 `BRU_BASE_URL` > 内置火山网关默认值 |
 
 未配置 Key 时侧栏显示指引，`bru_usage` 与 `/usage` 返回配置说明；配置好后无需重启（侧栏 10 分钟自动刷新，工具/命令即时生效）。
 
@@ -195,12 +197,12 @@ agent 会调用 `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":1
 
 **场景 A：单人机器（推荐组合）**
 
-- `~/.config/bru-usage/config.json` 放个人 Key + 限额；全局 plugin options 只放 `baseUrl`
+- `~/.config/bru-usage/config.json` 放个人 Key + 限额（全局 plugin options 甚至可以完全为空 —— baseUrl 已内置）
 - 或者什么都不配 —— 只要项目 `opencode.json` 里有网关 provider，Key 自动识别，限额走全局 options
 
 **场景 B：多人共用 root 账户（本插件的目标场景）**
 
-- 全局 plugin options：只放 `baseUrl`（团队共享，**不放任何 Key**）
+- 全局 plugin options：只放限额默认值（团队共享，**不放任何 Key**；baseUrl 已内置可省略）
 - `~/.config/bru-usage/config.json`：只放团队统一的限额（不放 Key —— 它是所有人共享的文件）
 - 每人：项目 `opencode.json` 的网关 provider 里放自己的 Key（调模型本来就要配），插件自动识别
 - 切换身份：在对应项目目录下启动 opencode 即可；临时换 key 可内联 `BRU_API_KEY=xxx opencode`
