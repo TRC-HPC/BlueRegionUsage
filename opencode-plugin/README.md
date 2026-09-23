@@ -46,54 +46,70 @@
 
 ## 安装
 
-前置要求：opencode ≥ 1.17（需 TUI 插件 `sidebar_content` slot 支持）。
+本插件维护**两条版本线**，按你的 opencode 版本选择：
 
-### 方式一：从 npm 安装
+| opencode 版本 | 插件版本 | 安装说明 |
+|---|---|---|
+| **v2.x（当前）** | `1.x`（npm `latest`，仓库主分支） | 下方「V2 安装」 |
+| v1.x（≥ 1.17，老 `plugin` / `tui.json` 机制） | `0.1.0`（npm dist-tag `v1`，源码固定于 git tag `opencode-plugin-v1`） | 下方「V1 安装」 |
 
-```bash
-opencode plugin opencode-bru-usage
+两代插件 API 互不兼容：**V2 用户不要 pin `@v1`，V1 用户不要装裸包名**（`latest` 已是 V2 版）。
+
+### V2 安装（opencode ≥ 2.x）
+
+**方式一：npm** —— 在全局 `~/.config/opencode/opencode.json(c)` 或项目 `opencode.json` 中：
+
+```json
+{ "plugins": ["opencode-bru-usage"] }
 ```
 
-### 方式二：从本地路径安装
+也可执行 `opencode plugin add opencode-bru-usage`（自动写入全局配置）。
+
+**方式二：本地路径**（开发仓库，主分支）：
+
+```json
+{ "plugins": ["/path/to/BlueRegionUsage/opencode-plugin"] }
+```
+
+> V2 对本地目录只探测**包根**的 `server.ts` / `tui.ts` 入口垫片（不读 `exports` 映射），这两个文件已随仓库提供；server 与 TUI 能力由一条 `plugins` 条目同时注册，无需分文件配置。
+
+**验证**：`opencode api get /api/plugin` 出现 `opencode-bru-usage` 且 `status: active`（`features.tui: true`）；TUI 侧栏出现「蓝区火山 token 用量」卡片；对话中 `/usage` 可用。
+
+**卸载**：删除配置中的 `plugins` 条目。
+
+### V1 安装（opencode ≥ 1.17 且 ≤ 1.18）
+
+前置要求：opencode ≥ 1.17（需 TUI 插件 `sidebar_content` slot 支持）。
+
+**方式一：npm**（务必固定 `v1` 版本线）：
 
 ```bash
+opencode plugin opencode-bru-usage@v1      # 即 0.1.0；不带 @v1 会装到 V2 版而无法加载
+```
+
+**方式二：本地路径**（checkout V1 tag 后按原流程安装）：
+
+```bash
+git -C /path/to/BlueRegionUsage checkout opencode-plugin-v1   # 或 git clone -b opencode-plugin-v1 <本仓库地址>
 cd opencode-plugin
 npm install          # 安装构建依赖（prepare 钩子会自动构建 dist/）
 opencode plugin /path/to/BlueRegionUsage/opencode-plugin      # 项目级（写入 .opencode/）
 opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # 全局（写入 ~/.config/opencode/）
 ```
 
-### 安装器做了什么
-
-`opencode plugin` 会自动检测双目标并分别注册：
+**安装器做了什么**：`opencode plugin` 会自动检测双目标并分别注册：
 
 | 端 | 写入文件 | 提供的能力 |
 |---|---|---|
 | server | `opencode.json` 的 `plugin` 数组 | `bru_usage` 工具、`/usage` 命令、限额 toast |
 | TUI | `tui.json` 的 `plugin` 数组 | 侧栏 KPI 卡片 |
 
-### 手动安装（不走安装器）
+**手动安装**：分别在两个配置文件的 `plugin` 数组中加入 `"opencode-bru-usage"`（npm）或目录绝对路径（本地）。
+依赖 `zod` 随包自动安装；`solid-js` / `@opentui/solid` 由 TUI 宿主注入，无需额外配置。
 
-分别在两个配置文件的 `plugin` 数组中加入条目：
+**验证**：重启 opencode 后侧栏出现「蓝区火山 token 用量」卡片；对话中执行 `/usage` 出现用量报告。
 
-```jsonc
-// opencode.json（server 端）
-{ "plugin": ["opencode-bru-usage"] }
-
-// tui.json（TUI 端）
-{ "plugin": ["opencode-bru-usage"] }
-```
-
-> 从 npm 安装写包名 `opencode-bru-usage`；本地路径安装写目录绝对路径。
-> opencode 会自动安装依赖（`zod`）；`solid-js` / `@opentui/solid` 由 TUI 宿主注入，无需额外配置。
-
-### 验证
-
-重启 opencode 后：侧栏出现「蓝区 token 用量」卡片；对话中执行 `/usage` 出现用量报告。
-
-### 卸载
-
-手动删除两个配置文件 `plugin` 数组中的对应条目即可。
+**卸载**：手动删除两个配置文件 `plugin` 数组中的对应条目即可。
 
 ## 配置
 
@@ -103,21 +119,31 @@ opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # 全局（写入 
 
 `baseUrl` **已内置蓝区火山网关默认值**（ops API 仅部署于该网关，其他地址不支持），正常情况无需配置；options / 环境变量仍可覆盖（如 mock 联调，值需为网关域根、不含 `/v1` 后缀）。
 
-**plugin options**（`opencode.json` 与 `tui.json` 的 plugin 数组需同时配置，`baseUrl` 可省略）：
+**plugin options**（`baseUrl` 可省略）：
+
+V2 —— 单一 `plugins` 字段，server 与 TUI 共用一份配置：
 
 ```json
 {
-  "plugin": [
-    [
-      "opencode-bru-usage",
-      {
+  "plugins": [
+    {
+      "package": "opencode-bru-usage",
+      "options": {
         "dailyCreditLimit": 150,
         "weeklyCreditLimit": 500,
         "monthlyCreditLimit": 1000,
         "refreshMinutes": 5
       }
-    ]
+    }
   ]
+}
+```
+
+V1 —— `opencode.json` 与 `tui.json` 的 `plugin` 数组需**同时**配置（元组形式）：
+
+```json
+{
+  "plugin": [["opencode-bru-usage", { "dailyCreditLimit": 150, "weeklyCreditLimit": 500, "monthlyCreditLimit": 1000, "refreshMinutes": 5 }]]
 }
 ```
 
@@ -245,12 +271,12 @@ BRU_BASE_URL=http://127.0.0.1:8899 BRU_API_KEY=api-key-t006localdev opencode
 npm pack
 ```
 
-构建为 Babel 逐文件转译（`babel-preset-solid` + `preset-typescript`），产物保留 `solid-js` / `@opentui/solid` / `zod` 裸导入，由 opencode 宿主在运行时解析（`@opentui/solid` 与 `solid-js` 由 TUI 宿主注入，`zod` 随包安装）。
+V1 版本线由 Babel 逐文件转译（`babel-preset-solid` + `preset-typescript`）构建 `dist/`，产物保留 `solid-js` / `@opentui/solid` / `zod` 裸导入，由 opencode 宿主在运行时解析（`@opentui/solid` 与 `solid-js` 由 TUI 宿主注入，`zod` 随包安装）；**V2 不走构建**，直接加载 TS 源码。
 
 ## 常见问题
 
 **侧栏没有出现？**
-检查 `tui.json` 的 `plugin` 数组是否包含本插件；确认 opencode ≥ 1.17；改完配置需重启 opencode。
+V2：确认配置的 `plugins` 数组含本插件（`opencode api get /api/plugin` 应有 `active` 且 `features.tui: true`），本地路径需指向含根入口垫片的仓库目录。V1：确认 `tui.json` 的 `plugin` 数组含本插件且版本固定为 `@v1`。两代版本线须匹配（V2 ↔ `1.x`、V1 ↔ `0.1.0`）；改完配置需重启 opencode。
 
 **侧栏显示「未配置：BRU_API_KEY」？**
 按 [个人 API Key](#2-个人-api-key多用户个性化) 三种来源任选其一；最常见的原因是项目 `opencode.json` 里没有与网关同源的 provider（`options.baseURL` 域名须与插件 `baseUrl` 一致）。
@@ -267,12 +293,16 @@ npm pack
 ## 结构
 
 ```
-src/shared.ts     配置解析（用户文件 > env > provider 识别 > options）、API 拉取、Credit 估算、格式化
-src/server.ts     bru_usage 工具（query/login）、/usage 命令注入、session.idle 三档限额 toast
-src/tui.tsx       侧栏 KPI 组件（sidebar_content slot，日/周/月进度条）
-command/usage.md  /usage 命令 fallback 模板（config hook 注入失败时手动安装用）
-build.mjs         Babel 构建脚本
+server.ts          V2 server 入口垫片（本地目录探测 → src/server.ts）
+tui.ts             V2 TUI 入口垫片（本地目录探测 → src/tui.tsx）
+src/shared.ts      配置解析（用户文件 > env > provider 识别 > options）、API 拉取、Credit 估算、格式化（两代共用）
+src/server.ts      V2 server 插件（Plugin.define：bru_usage 工具（query/login）、/usage 命令、session.idle 三档限额 toast）
+src/tui.tsx        V2 TUI 插件（Plugin.define：侧栏 KPI 组件，日/周/月进度条）
+command/usage.md   /usage 命令 fallback 模板（config hook 注入失败时手动安装用）
+build.mjs          Babel 构建脚本（仅 V1 版本线发布时构建 dist/；V2 直接加载 TS 源码）
 ```
+
+> V1 版源码（`{ id, server }` / `{ id, tui }` 导出 + zod schema）固定在 git tag `opencode-plugin-v1`，与主分支互不干扰。
 
 ## License
 
