@@ -51,9 +51,9 @@
 | opencode 版本 | 插件版本 | 安装说明 |
 |---|---|---|
 | **v2.x（当前）** | `1.x`（npm `latest`，仓库主分支） | 下方「V2 安装」 |
-| v1.x（≥ 1.17，老 `plugin` / `tui.json` 机制） | `0.1.0`（npm dist-tag `v1`，源码固定于 git tag `opencode-plugin-v1`） | 下方「V1 安装」 |
+| v1.x（≥ 1.17，老 `plugin` / `tui.json` 机制） | `0.1.0`（npm dist-tag `legacy`，源码固定于 git tag `opencode-plugin-v1`） | 下方「V1 安装」 |
 
-两代插件 API 互不兼容：**V2 用户不要 pin `@v1`，V1 用户不要装裸包名**（`latest` 已是 V2 版）。
+两代插件 API 互不兼容：**V2 用户不要 pin `@legacy`，V1 用户不要装裸包名**（`latest` 已是 V2 版）。
 
 ### V2 安装（opencode ≥ 2.x）
 
@@ -81,10 +81,10 @@
 
 前置要求：opencode ≥ 1.17（需 TUI 插件 `sidebar_content` slot 支持）。
 
-**方式一：npm**（务必固定 `v1` 版本线）：
+**方式一：npm**（务必固定 `legacy` 版本线）：
 
 ```bash
-opencode plugin opencode-bru-usage@v1      # 即 0.1.0；不带 @v1 会装到 V2 版而无法加载
+opencode plugin opencode-bru-usage@legacy   # 即 0.1.0（等价 @0.1.0）；不带 @legacy 会装到 V2 版而无法加载
 ```
 
 **方式二：本地路径**（checkout V1 tag 后按原流程安装）：
@@ -276,7 +276,7 @@ V1 版本线由 Babel 逐文件转译（`babel-preset-solid` + `preset-typescrip
 ## 常见问题
 
 **侧栏没有出现？**
-V2：确认配置的 `plugins` 数组含本插件（`opencode api get /api/plugin` 应有 `active` 且 `features.tui: true`），本地路径需指向含根入口垫片的仓库目录。V1：确认 `tui.json` 的 `plugin` 数组含本插件且版本固定为 `@v1`。两代版本线须匹配（V2 ↔ `1.x`、V1 ↔ `0.1.0`）；改完配置需重启 opencode。
+V2：确认配置的 `plugins` 数组含本插件（`opencode api get /api/plugin` 应有 `active` 且 `features.tui: true`），本地路径需指向含根入口垫片的仓库目录。V1：确认 `tui.json` 的 `plugin` 数组含本插件且版本固定为 `@legacy`。两代版本线须匹配（V2 ↔ `1.x`、V1 ↔ `0.1.0`）；改完配置需重启 opencode。
 
 **侧栏显示「未配置：BRU_API_KEY」？**
 按 [个人 API Key](#2-个人-api-key多用户个性化) 三种来源任选其一；最常见的原因是项目 `opencode.json` 里没有与网关同源的 provider（`options.baseURL` 域名须与插件 `baseUrl` 一致）。
