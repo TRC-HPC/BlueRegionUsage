@@ -288,55 +288,89 @@
   }
 
   /**
-   * 本月 Credit 进度条（月均 pacing，独立于分页）：
-   * 月均累计可用 = 每月限额 ÷ 本月实际天数 × 本月第几天；
-   * 进度 = 本月实际用量 ÷ 月均累计可用；未超淡黄、超出橙色闪烁。
+   * 本月 Credit 消耗速度（pacing，独立于分页）：
+   * 轨道满格 = 月限额；实心 = 已用占月限额比例；竖线 = 匀速基准（月限额 ÷ 当月天数 × 本月第几天）；
+   * 主句给出「按当前日均速度的月底预估」，高出基准的部分单独着橙色，超出月限额时橙色闪烁。
    */
   function renderQuotaBar(monthList) {
     var monthly = toNum((state.cfg || {}).monthlyCreditLimit);
     var used = monthCreditOrZero(monthList);
     var meta = $('quota-meta'), note = $('quota-note'), fill = $('quota-fill');
-    var hint = $('quota-hint');
+    var hint = $('quota-hint'), marker = $('quota-marker');
+    var scale = $('quota-scale'), scaleMax = $('quota-scale-max');
     if (!meta || !fill) return;
 
-    if (monthly === null) {
-      if (hint) show(hint);
-      meta.textContent = '尚未配置每月 Credit 限额';
+    /** 无月限额 / 无系数：隐藏进度条基准与刻度，只留说明文案 */
+    function degrade(text, showHint) {
+      if (hint) { if (showHint) show(hint); else hide(hint); }
+      meta.textContent = text;
+      meta.className = 'quota-meta';
       note.textContent = '';
       note.className = 'quota-note';
       fill.style.width = '0';
       fill.className = 'quota-fill';
+      if (marker) hide(marker);
+      if (scale) hide(scale);
+    }
+
+    if (monthly === null) {
+      degrade('尚未配置每月 Credit 限额', true);
       return;
     }
     if (hint) hide(hint);
 
+    if (monthly === 0) {
+      degrade('月限额配置为 0，本月任何 Credit 消耗都会超出', false);
+      return;
+    }
+
     if (used === null) {
-      meta.textContent = '本月有调用记录，但模型目录未返回 Credit 系数，无法估算本月用量';
-      note.textContent = '';
-      note.className = 'quota-note';
-      fill.style.width = '0';
-      fill.className = 'quota-fill';
+      degrade('本月有调用记录，但模型目录未返回 Credit 系数，无法估算本月用量', false);
       return;
     }
 
     var now = new Date();
     var day = now.getDate();
     var dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    var expected = monthly * day / dim;
-    var pct = expected > 0 ? used / expected * 100 : 0;
-    var over = used > expected;
+    var expected = monthly * day / dim;             // 匀速基准：到今天应该花到哪
+    var usedPct = used / monthly * 100;
+    var projected = used / day * dim;               // 按当前日均速度估算的月底用量
+    var ratio = projected / monthly * 100;
+    var ahead = used > expected;       // 等价于「按当前日均速度月底会超月限额」
+    var overLimit = used > monthly;    // 本月已实际超出月限额
 
-    fill.style.width = Math.min(pct, 100) + '%';
-    fill.className = 'quota-fill' + (over ? ' over' : '');
-    meta.textContent = '本月日均可用累计额 ' + F.credit(expected) + ' Credit(月限额 ' + F.credit(monthly) +
-      '/' + dim + '天 * 本月第 ' + day + ' 天)';
-    if (over) {
-      note.textContent = '已用 ' + F.credit(used) + ' Credit · 已超出日均累计值 ' + (pct - 100).toFixed(1) + '%';
-      note.className = 'quota-note quota-note-over';
-    } else {
-      note.textContent = '已用 ' + F.credit(used) + ' Credit · 已消费日均累计值的 ' + pct.toFixed(1) + '%';
-      note.className = 'quota-note quota-note-ok';
+    if (scale) show(scale);
+    if (scaleMax) scaleMax.textContent = '月限额 ' + F.credit(monthly);
+    if (marker) {
+      show(marker);
+      // 100% 会被轨道圆角裁掉，月末收进一点保证竖线可见
+      marker.style.left = Math.min(day / dim * 100, 99.5) + '%';
+      marker.title = '匀速基准：第 ' + day + '/' + dim + ' 天应花到 ' + F.credit(expected) + ' Credit';
     }
+
+    fill.style.width = Math.min(Math.max(usedPct, 0), 100) + '%';
+    // 高出匀速基准的一段单独着色，分界正好落在基准竖线上
+    fill.style.setProperty('--split', (ahead && used > 0 ? expected / used * 100 : 100) + '%');
+    fill.className = 'quota-fill' + (overLimit ? ' over' : (ahead ? ' ahead' : ''));
+
+    meta.className = 'quota-meta' + (ahead ? ' quota-meta-over' : '');
+    if (used === 0) {
+      meta.textContent = '本月暂无 Credit 消耗';
+    } else if (ahead) {
+      meta.textContent = '按当前日均速度，月底预计用 ' + F.credit(projected) + ' Credit，将超月限额 ' +
+        F.credit(projected - monthly) + '（' + ratio.toFixed(1) + '%）';
+    } else {
+      meta.textContent = '按当前日均速度，月底预计用 ' + F.credit(projected) +
+        ' Credit，占月限额 ' + ratio.toFixed(1) + '%';
+    }
+
+    var cmp = '与匀速基准持平';
+    if (ahead) cmp = '比匀速基准多 ' + F.credit(used - expected);
+    else if (used < expected) cmp = '比匀速基准少 ' + F.credit(expected - used);
+    note.innerHTML = '已用 ' + F.credit(used) + ' Credit（月限额的 ' + usedPct.toFixed(1) + '%）· ' +
+      '<span class="quota-pace-chip"></span>匀速基准 ' + F.credit(expected) +
+      ' Credit（第 ' + day + '/' + dim + ' 天）· ' + cmp;
+    note.className = 'quota-note ' + (overLimit || ahead ? 'quota-note-over' : 'quota-note-ok');
   }
 
   /** 将三类限额写回 state.cfg 并持久化到 localStorage（不覆盖 gatewayBaseUrl/apiKey），随后重渲染 */
@@ -573,7 +607,7 @@
         }
       }
 
-      // --- 本月累计 Credit 进度条（月均 pacing，独立于分页） ---
+      // --- 本月 Credit 消耗速度（pacing，独立于分页） ---
       if (state.period === 'month') {
         state.cache.byModelMonth = res.byModel.status === 'fulfilled' ? (res.byModel.value.data || []) : null;
       } else if (res.byModelMonth && res.byModelMonth.status === 'fulfilled') {

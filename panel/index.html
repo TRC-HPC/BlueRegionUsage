@@ -142,14 +142,14 @@
       </div>
     </section>
 
-    <!-- 本月 Credit 进度条：月均 pacing，独立于分页 -->
+    <!-- 本月 Credit 消耗速度（pacing）：轨道满格 = 月限额，竖线 = 匀速基准，独立于分页 -->
     <section id="card-quota" class="card quota-card">
       <div class="quota-head">
-        <h2 class="card-title">本月 Credit 进度 <span class="quota-sub">（按月均限额 pacing，独立于上方分页）</span></h2>
+        <h2 class="card-title">本月 Credit 消耗速度 <span class="quota-sub">（按当前日均速度预估月底，独立于上方分页）</span></h2>
         <button id="btn-quota-config" class="btn btn-sm" title="配置每日/每周/每月 Credit 限额">配置限额</button>
       </div>
 
-      <div id="quota-hint" class="quota-hint hidden">配置每日 / 每周 / 每月限额后，即可按月均速度查看本月平均用量进度</div>
+      <div id="quota-hint" class="quota-hint hidden">配置每月 Credit 限额后，即可对比「已用 / 月限额」与「匀速基准」，并按当前速度预估月底用量</div>
 
       <div id="quota-form" class="quota-form hidden">
         <div class="quota-form-row">
@@ -168,7 +168,11 @@
       </div>
 
       <div id="quota-meta" class="quota-meta">--</div>
-      <div class="quota-track"><div id="quota-fill" class="quota-fill"></div></div>
+      <div class="quota-track">
+        <div id="quota-fill" class="quota-fill"></div>
+        <div id="quota-marker" class="quota-marker hidden"></div>
+      </div>
+      <div id="quota-scale" class="quota-scale hidden"><span>0</span><span id="quota-scale-max"></span></div>
       <div id="quota-note" class="quota-note">--</div>
     </section>
 
