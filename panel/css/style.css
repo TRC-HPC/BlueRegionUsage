@@ -10,9 +10,10 @@
   --danger: #e5484d;
   --warn-bg: #fff7e0;
   --warn-text: #8a6116;
-  --quota-track-bg: #4c9aff;
+  --quota-track-bg: #e4e8ee;
   --quota-fill: #36cfc9;
   --quota-over: #f5a623;
+  --quota-pace: #5b6472;
   --shadow: 0 1px 3px rgba(0,0,0,.08);
   --skeleton: #e9ecef;
 }
@@ -28,9 +29,10 @@
   --danger: #f2555a;
   --warn-bg: #3a3220;
   --warn-text: #e8c273;
-  --quota-track-bg: #4c9aff;
+  --quota-track-bg: #31353d;
   --quota-fill: #36cfc9;
   --quota-over: #e8892c;
+  --quota-pace: #9aa0a8;
   --shadow: 0 1px 3px rgba(0,0,0,.4);
   --skeleton: #2c3038;
 }
@@ -376,10 +378,17 @@ body {
 .quota-form-actions { display: flex; gap: 8px; margin-top: 10px; }
 .quota-form-msg { font-size: 12px; color: var(--danger); margin-top: 8px; }
 .quota-meta { font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
-.quota-track { height: 14px; background: var(--quota-track-bg); border-radius: 7px; overflow: hidden; }
+.quota-meta-over { color: var(--quota-over); font-weight: 600; }
+.quota-track { position: relative; height: 14px; background: var(--quota-track-bg); border-radius: 7px; overflow: hidden; }
 .quota-fill { height: 100%; width: 0; border-radius: 7px; background: var(--quota-fill); transition: width .35s ease; }
+/* 高出匀速基准的一段单独着橙色，分界与基准竖线重合 */
+.quota-fill.ahead { background: linear-gradient(to right, var(--quota-fill) 0 var(--split, 100%), var(--quota-over) var(--split, 100%) 100%); }
 .quota-fill.over { background: var(--quota-over); animation: quota-blink 1s ease-in-out infinite; }
-.quota-note { margin-top: 8px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+/* 匀速基准竖线：第 N 天应该花到的位置 */
+.quota-marker { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--quota-pace); box-shadow: 0 0 0 1px var(--card-bg); }
+.quota-scale { display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.quota-pace-chip { display: inline-block; width: 2px; height: 10px; margin: 0 4px 0 2px; vertical-align: -1px; background: var(--quota-pace); }
+.quota-note { margin-top: 6px; font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .quota-note-ok { color: #2ea043; }
 .quota-note-over { color: var(--quota-over); font-weight: 600; }
 @keyframes quota-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
