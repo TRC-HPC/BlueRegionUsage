@@ -2,7 +2,7 @@
 
 面向 LLM API 网关最终用户的**轻量级个人运营小系统**：用户只需持有自己的 API Key，即可查询个人 Token 用量、趋势、模型分布等数据，并通过一个零构建的静态 HTML 面板可视化呈现。
 
-整套方案**不新增任何基础设施**——复用 API 网关 + 函数服务 + 监控数据链路即可跑通。
+整套方案**不新增任何基础设施**——复用 API 网关 + 函数服务 + 监控数据链路即可跑通。另有 [opencode 用量追踪插件](opencode-plugin/) 可把用量查询带进编码现场。
 
 ## 快速开始
 
@@ -39,14 +39,19 @@ API 网关（独立路由，key-auth 认证 + 限流，鉴权通过后注入消�
 
 ```text
 functions/
-└── ops/             # /v1/usage/* 个人用量查询 API（summary / daily / hourly / by-model / by-provider / performance）
-    ├── vefaas_ops.py
-    └── run.sh
+├── ops/             # /v1/usage/* 个人用量查询 API（summary / daily / hourly / by-model / by-provider / performance）
+│   ├── vefaas_ops.py
+│   ├── discount.example.json   # 厂商折扣模板（复制为 discount.json 随部署包注入，严禁提交）
+│   └── run.sh
+└── models/          # /v1/models 模型目录函数（与具体目录耦合，gitignore，需自建；可选，缺失时面板自动降级）
 panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN）
 ├── index.html       # ★ 看板入口：双击打开即用（引导视图 + 面板视图）
 ├── config.js        # 用户私有配置（gitignore，由 config.example.js 复制而来）
 ├── config.example.js
 ├── css/  js/
+opencode-plugin/     # OpenCode 编辑器用量追踪插件（命令 / 工具 / TUI 侧栏）
+docs/                # 设计文档（Credit 计量与限额等）
+deploy/              # 部署辅助脚本
 ```
 
 ## 面板功能
@@ -55,7 +60,9 @@ panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN�
 - Credit 用量：服务端按日分段计量（未命中×input + 命中×cached + 输出×output 折后价 ÷ 百万，跨价格变更自动分段），随 by-model 行级下发；价目缺失时自动降级（旧后端系数回退或 `--`）
 - 输入 Tokens 按 OpenAI 规范拆分：缓存未命中 / 缓存命中 / 输出分别展示
 - Credit 限额提醒：可配置每日 / 每周 / 每月限额（config.js 或页面内「配置限额」），Credit 卡显示离限额差额（未超绿 / 超出红）；「本月 Credit 消耗速度」卡片以满格 = 月限额的进度条 + 匀速基准竖线（月限额 ÷ 当月天数 × 第几天）对比实际消耗，并给出按当前日均速度外推的月底用量预估，预估超限橙色、已超月限额橙色闪烁（设计见 docs/credit-quota-design.md）
-- 每日趋势、今日分时、模型分布、供应商分布图表，模型明细表排序 + CSV 导出
+- 每日趋势、今日分时、模型分布、供应商分布图表，密集标签自动抽稀防重叠
+- 模型明细表：Tokens / Credit 两组四列对齐展示（输入未命中 / 缓存命中 / 输出 / 合计，分组底色区分），列排序 + CSV 导出（同结构）
+- 可用模型目录卡：Credit 系数色阶网格（青绿 = 便宜 → 橙红 = 贵，按模型名排序），悬停系数看生效历史
 - 手动刷新（10s 冷却），浅色 / 深色 / 跟随系统主题，纯静态零构建
 
 ## 配套 /v1/models 端点（需自建）
@@ -88,10 +95,21 @@ panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN�
 - 模型 label 与目录键对应：精确命中，或 `厂商/` 前缀 + 目录键结尾（如 `volcengine/deepseek-v4.1-flash` → `deepseek-v4.1-flash`）；
 - 折扣/折后单价不出服务端，面板只接收算好的 `credit` 数值；折扣表缺失或某模型无条目时对应行 `credit` 为 `null`（显示 `--`，不会静默按原价计量），其余功能不受影响。
 
+## opencode 用量追踪插件
+
+[opencode-plugin/](opencode-plugin/) 是配套的 OpenCode 编辑器插件，把用量查询带进编码现场：
+
+- `/usage`、`/usage week`、`/usage month` 命令与 `bru_usage` 工具，回答内嵌 TUI 用量卡片（Tokens / Credit 限额进度）
+- TUI 侧栏常驻区块 + 定时快照，Credit 达限额时主动播报提醒（快照 diff 去重，不重复刷屏）
+- Credit 优先直读服务端新口径，旧后端自动回退目录系数估算（与面板同源三级降级逻辑）
+
+安装与配置见 [opencode-plugin/README.md](opencode-plugin/README.md)。
+
 ## Roadmap
 
 - [x] `/v1/usage/*` 个人用量查询函数（已实现并上线运行，内置 mock 模式可无依赖本地开发）
 - [x] `panel/` 零构建静态可视化面板（已实现，与 usage API 联调通过）
+- [x] opencode 用量追踪插件（已合并，Credit 新/旧口径双适配）
 - [ ] `/v1/quota`、`/v1/announcements` 等更多个人运营接口
 - [ ] 其他网关 / 函数平台 / Prometheus 兼容数据源的适配
 
@@ -106,6 +124,13 @@ panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN�
 - 本仓库**不包含、也不接受**任何真实凭证（API Key、AK/SK、域名、实例 ID）。方案本身运行时也不依赖任何凭证配置：用户凭证止于网关鉴权层，函数到数据源走平台内部服务间授权。
 - `panel/config.js`（用户私有配置）已在 `.gitignore` 中忽略，请勿强制提交。
 - 提交前建议运行 `gitleaks` 等工具自查。
+
+## 贡献者致谢
+
+感谢以下社区贡献者（按 PR 合入时间序）：
+
+- **喵小决** —— opencode 用量追踪插件（`/usage` 命令、`bru_usage` 工具、TUI 侧栏与限额播报）
+- **leewang** —— 本月 Credit 消耗速度进度条重设计（满格 = 月限额 + 匀速基准线 + 月底用量外推）
 
 ## 参与贡献
 
