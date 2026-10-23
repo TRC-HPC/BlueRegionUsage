@@ -246,15 +246,15 @@ agent 会调用 `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":1
 
 ## Credit 计费说明
 
-Credit 按**模型 × 按天分段系数**估算：
+优先使用服务端算好的窗口 Credit（新口径，与面板 `sumCredit` 一致）：
 
 ```
-credit = Σ 每模型 Σ 每天 ( 当日该模型 Tokens × 当日生效系数 ) ÷ 1,000,000
+credit = Σ 每模型 Σ 每天 [ (未命中×输入目录价 + 命中×缓存目录价 + 输出×输出目录价) × 厂商折扣 ]
 ```
 
-- 系数来自网关 `/v1/models` 的 `credit`（每百万 Tokens 的系数）与 `credit_history` 分段（`from` 日期起生效）
-- 插件按 `from ≤ 当日` 取历史系数回溯，与面板（`panel/js/app.js`）同一算法
-- 未提供系数的模型不计入（侧栏 Credit 显示 `--`）
+- 数据源：`by-model` 行内 `credit` 字段（服务端按日生效价目与折扣计量）；目录单价单位为 Credit/百万 Tokens
+- 兼容回退：旧后端无行级 `credit` 时，按**模型 × 按天分段系数**估算——系数来自网关 `/v1/models` 的 `credit` 与 `credit_history` 分段（`from` 日期起生效），插件按 `from ≤ 当日` 回溯
+- 两种口径都取不到的模型不计入（侧栏 Credit 显示 `--`）
 
 ## 本地开发
 

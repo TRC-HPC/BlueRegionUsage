@@ -282,6 +282,9 @@ export interface ByModelRow {
   total_tokens: number
   request_count: number
   share: number | null
+  /** 服务端按新口径算好的窗口 Credit（分类 token × 目录价 × 厂商折扣）；旧后端无此字段 */
+  credit?: number | null
+  credit_breakdown?: { input: number; cached: number; output: number } | null
   daily?: Array<{ date: string; req_tokens: number; rsp_tokens: number; total_tokens: number }>
 }
 
@@ -463,6 +466,17 @@ export async function fetchKpis(cfg: BruConfig, window: UsageWindow): Promise<Kp
 
 /** 三窗口 Credit 汇总（给定各窗口 by-model 行与目录） */
 function creditFromRows(rows: ByModelRow[], catalog: Map<string, ModelCatalogEntry> | null): number | null {
+  // 新后端：行级 credit 直读（服务端分类计量口径，与面板 sumCredit 一致）
+  let direct = 0
+  let hasDirect = false
+  for (const r of rows) {
+    if (typeof r.credit === 'number') {
+      hasDirect = true
+      direct += r.credit
+    }
+  }
+  if (hasDirect) return direct
+  // 旧后端回退：目录系数 × daily 分段 / 总量（旧口径，逐日 total_tokens × 当日系数 ÷ 1e6）
   if (!catalog) return null
   let sum = 0
   let has = false
