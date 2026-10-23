@@ -129,7 +129,7 @@ deploy/              # 部署辅助脚本
 
 感谢以下社区贡献者（按 PR 合入时间序）：
 
-- **Vioshine**（代码）、**zhangquanhui_k**（PR #1 发起） —— Credit 限额提醒与月消耗 pacing 进度条（日 / 周 / 月限额配置、日均分摊累计进度对比）
+- **zhangquanhui_k** —— Credit 限额提醒与月消耗 pacing 进度条（日 / 周 / 月限额配置、日均分摊累计进度对比，PR #1）
 - **leewang** —— 本月 Credit 消耗速度进度条重设计（满格 = 月限额 + 匀速基准线 + 月底用量外推，PR #3）
 - **喵小决** —— opencode 用量追踪插件（`/usage` 命令、`bru_usage` 工具、TUI 侧栏与限额播报，PR #2）
 
