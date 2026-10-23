@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="no-referrer">
 <title>BlueRegion Usage - 个人用量面板</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=20261023a">
 <!-- ECharts CDN：jsdelivr 优先，失败时回退 unpkg（hash 无法确认故不加 integrity，避免写错） -->
 <script>
   window.__echartsFallback = function () {
@@ -21,6 +21,11 @@
 <!-- http:// 打开时的安全提示 -->
 <div id="insecure-banner" class="insecure-banner hidden">
   当前页面通过 http:// 打开，API Key 将以明文随请求传输，建议改用 https:// 或 file:// 打开
+</div>
+
+<!-- Credit 计量口径升级公告 (点击关闭且不再提示) -->
+<div id="upgrade-notice" class="insecure-banner hidden">
+  Credit 计量已升级：按 token 类型 × 当日目录价 × 厂商折扣逐日计算（原总量×系数口径停用）；悬停 Credit 列可查看输入未命中 / 缓存命中 / 输出分项
 </div>
 
 <!-- ========== 引导视图 ========== -->
@@ -196,21 +201,11 @@
       </div>
     </section>
 
-    <!-- 可用模型目录（/v1/models）：模型 ID + Credit 计量系数 -->
+    <!-- 可用模型目录（/v1/models）：4 列紧凑网格（首行表头），按模型名升序；系数色阶表贵贱（青绿=便宜 → 橙红=贵），悬停看生效历史 -->
     <section id="card-catalog" class="card card-catalog">
       <h2 class="card-title">可用模型 <span id="catalog-count" class="catalog-count"></span><span id="catalog-sync-note" class="catalog-count hidden"></span></h2>
-      <div class="table-wrap">
-        <table id="catalog-table" class="catalog-table">
-          <thead>
-            <tr>
-              <th>模型</th><th class="num">Credit 系数</th>
-              <th>模型</th><th class="num">Credit 系数</th>
-              <th>模型</th><th class="num">Credit 系数</th>
-            </tr>
-          </thead>
-          <tbody id="catalog-tbody"></tbody>
-        </table>
-      </div>
+      <div id="catalog-grid" class="catalog-grid"></div>
+      <div class="card-state hidden"></div>
     </section>
 
     <!-- 明细表 -->
@@ -223,14 +218,22 @@
         <table id="model-table">
           <thead>
             <tr>
-              <th data-key="model">模型</th>
-              <th data-key="request_count" class="num">请求数</th>
-              <th data-key="input_uncached" class="num">输入（未命中）</th>
-              <th data-key="cached_tokens" class="num">输入（缓存命中）</th>
-              <th data-key="rsp_tokens" class="num">输出</th>
-              <th data-key="credit" class="num">Credit 用量</th>
-              <th data-key="cache_hit_rate" class="num">缓存命中率</th>
-              <th data-key="share" class="num">占比</th>
+              <th rowspan="2" data-key="model">模型</th>
+              <th rowspan="2" data-key="request_count" class="num">请求数</th>
+              <th colspan="4" class="col-tokens">用量 Tokens</th>
+              <th colspan="4" class="col-credit">Credit</th>
+              <th rowspan="2" data-key="cache_hit_rate" class="num">缓存命中率</th>
+              <th rowspan="2" data-key="share" class="num">占比</th>
+            </tr>
+            <tr>
+              <th data-key="input_uncached" class="num col-tokens">输入（未命中）</th>
+              <th data-key="cached_tokens" class="num col-tokens">输入（缓存命中）</th>
+              <th data-key="rsp_tokens" class="num col-tokens">输出</th>
+              <th data-key="total_tokens" class="num col-tokens">合计</th>
+              <th data-key="credit_input" class="num col-credit">输入（未命中）</th>
+              <th data-key="credit_cached" class="num col-credit">输入（缓存命中）</th>
+              <th data-key="credit_output" class="num col-credit">输出</th>
+              <th data-key="credit" class="num col-credit">合计</th>
             </tr>
           </thead>
           <tbody id="model-tbody"></tbody>
@@ -240,7 +243,7 @@
     </section>
   </main>
 
-  <footer class="panel-footer">BlueRegion Usage v0.3.1 · 数据口径：输入 Tokens 含缓存命中（OpenAI 规范），未命中/命中分别计量；Credit 用量 = Σ 逐日（当日总 Tokens × 当日生效 Credit 系数）÷ 百万（估算，以实际消耗为准）</footer>
+  <footer class="panel-footer">BlueRegion Usage v0.4.0 · 数据口径：输入 Tokens 含缓存命中（OpenAI 规范），未命中/命中分别计量；Credit = Σ 逐日[（未命中 × 输入价 + 命中 × 缓存价 + 输出 × 输出价） × 厂商折扣]，目录单价单位为 Credit/百万 Tokens，由服务端按日生效价目与折扣计量</footer>
 </section>
 
 <!-- ========== 设置抽屉 ========== -->

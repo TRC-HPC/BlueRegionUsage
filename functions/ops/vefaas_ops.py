@@ -30,9 +30,11 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
   hourly      {object:"list", hours, timezone,
                data:[{ts,req_tokens,rsp_tokens,cached_tokens,request_count,complete}]}
                (整点桶, 默认今日 00:00(UTC+8)->当前小时逐桶补零; hours=N 为近 N 小时滚动)
-  by-model    {object:"list", window, data:[{model,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share,
-               daily:[{date,req_tokens,rsp_tokens,total_tokens}]}]}
-               (daily = 窗口内逐日明细, 供面板按日生效的 Credit 系数分段计量)
+  by-model    {object:"list", window, data:[{model,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share,credit,
+               daily:[{date,req_tokens,rsp_tokens,cached_tokens,total_tokens}]}]}
+               (credit = 服务端按日分段算好的窗口 Credit 用量 (目录价×厂商折扣×分类token),
+               无目录价/无折扣/厂商归属未知为 null;
+               daily 逐日明细保留旧面板兼容: 旧面板据此×目录系数自算, 新面板不再使用)
   by-provider {object:"list", window, data:[{provider,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share}]}
   performance {object:"list", hours, data:[{model,ttft_avg_ms,samples_min}]}
   token 口径: req_tokens 为输入总量 (OpenAI 规范, 含缓存命中), 面板拆分为
@@ -54,6 +56,14 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
   OPS_CORS_ORIGIN       CORS 允许来源 (默认 *)
   VEFAAS_OPS_MOCK       设为 1 启用内置模拟数据, 便于无 VMP 环境本地开发
                         (mock 模式额外提供 GET /v1/models 模拟 models 函数, 含 credit_history)
+  PRICING_FILE          [已废弃, 见 DISCOUNT_FILE]
+  DISCOUNT_FILE         厂商×模型折扣表路径 (默认与本草稿同目录的 discount.json; 该文件含
+                        商务折扣, 严禁提交入库, 由部署包注入, 模板见 discount.example.json)。
+                        缺失时所有模型 credit 为 null (面板显示 --, 不报错)
+                        结构: {"<provider>": {"<目录模型>": [{"from": "YYYY-MM-DD",
+                        "factor": 系数}, ...]}} 按生效日升序, 区间语义 [from, 下一条 from);
+                        provider 为 VMP provider label 中文名 (火山/智谱/...), 目录模型为
+                        去厂商前缀的模型名 (与 CATALOG_PRICES 键一致)
 
 接口:
   GET /v1/usage/summary?window=today|week|month      (period 参数同义, 默认 today; 均为 UTC+8 日历对齐)
@@ -402,6 +412,141 @@ def _vector_by(result, label):
     return out
 
 
+# ---------------------------------------------------------------- 计量价目 (Credit)
+# 折后价 = 目录价 (公开, 代码内置) × 厂商折扣 (商务敏感, 仅存 discount.json, 严禁入库)。
+# 本模块是唯一计算方: 逐日分类 token 折算为 Credit 随 by-model 下发,
+# 折扣/折后单价任何接口不得向外透出; 面板只接收算好的 credit 数值。
+#
+# 目录价按模型维度 (与厂商无关, 不同厂商同目录模型同价); 模型 label 与目录键的
+# 对应: 精确命中目录键, 或去掉 '厂商/' 前缀后以目录键结尾 (如 volcengine/deepseek-v4.1-flash
+# -> deepseek-v4.1-flash)。厂商归属取自 VMP provider label (查 token 时天然可得)。
+
+CATALOG_PRICES = {
+    # 模型目录价 (公开信息, 1 Credit = 1 元; 单位 Credit / 百万 tokens = 元/千token x 1000;
+    # 由 release/build_pricing.py 从内部目录价表生成, 生效日历史区间语义 [from, 下一条 from))
+    # 按模型维度与厂商无关; 新模型上线在源表维护后重跑本脚本, 或直接增补此处
+    "MiniMax-M3": [{"from": "2026-07-01", "input": 7.92, "cached": 1.58, "output": 31.7}],
+    "deepseek-v4-flash": [{"from": "2026-07-01", "input": 3, "cached": 0.1, "output": 9}],
+    "deepseek-v4-flash-0731": [{"from": "2026-07-01", "input": 2, "cached": 0.04, "output": 8}],
+    "deepseek-v4-pro": [{"from": "2026-07-01", "input": 9, "cached": 0.3, "output": 27}],
+    "deepseek-v4.1-flash": [{"from": "2026-09-20", "input": 2, "cached": 0.04, "output": 8}],
+    "doubao-seed-2.1-pro": [{"from": "2026-07-01", "input": 6, "cached": 1.2, "output": 30}],
+    "doubao-seed-evolving": [{"from": "2026-08-01", "input": 6, "cached": 1.2, "output": 30}],
+    "glm-5-3-260814": [{"from": "2026-08-01", "input": 8, "cached": 2, "output": 28}],
+    "glm-5.1": [{"from": "2026-07-01", "input": 8, "cached": 2, "output": 28}],
+    "glm-5.2": [{"from": "2026-07-01", "input": 8, "cached": 2, "output": 28}],
+    "glm-5.3": [{"from": "2026-08-01", "input": 8, "cached": 2, "output": 28}],
+    "glm-5.3-flash": [{"from": "2026-08-27", "input": 0.8, "cached": 0.23, "output": 2.8}],
+    "hy3": [{"from": "2026-07-01", "input": 2, "cached": 0.8, "output": 8}],
+    "kimi-k2.7": [{"from": "2026-07-01", "input": 6.5, "cached": 1.3, "output": 27}],
+    "kimi-k2.7-code": [{"from": "2026-07-01", "input": 6.5, "cached": 1.3, "output": 27}],
+    "kimi-k3": [{"from": "2026-07-01", "input": 20, "cached": 2, "output": 100}, {"from": "2026-09-14", "input": 20, "cached": 2, "output": 100}],
+    "qwen3.7-max": [{"from": "2026-07-01", "input": 12, "cached": 1.2, "output": 36}],
+    "qwen3.7-plus": [{"from": "2026-07-01", "input": 2, "cached": 0.4, "output": 8}],
+    "qwen3.8-flash": [{"from": "2026-08-01", "input": 0.8, "cached": 0.1, "output": 2.7}],
+    "qwen3.8-max": [{"from": "2026-09-03", "input": 12, "cached": 1.5, "output": 36}],
+}
+
+
+def _catalog_model_for(model_label, catalog):
+    """VMP 模型 label -> 目录模型名: 精确命中目录键, 或 '厂商/' 前缀 + 目录键结尾;
+    目录外模型返回 None (credit=null 降级)"""
+    if model_label in catalog:
+        return model_label
+    for key in catalog:
+        if model_label.endswith("/" + key):
+            return key
+    return None
+
+
+def _price_on(hist, date_str):
+    """价格/折扣生效区间查询: 最后一条 from <= 当天的记录; 无条目返回 None。
+    区间语义 [from, 下一条 from)"""
+    result = None
+    for entry in hist:
+        if entry["from"] <= date_str:
+            result = entry
+        else:
+            break
+    return result
+
+
+def _catalog_price_on(catalog, cat_model, date_str):
+    """某天生效的目录价 (input, cached, output) 三元组; 无条目返回 None"""
+    e = _price_on(catalog.get(cat_model, []), date_str)
+    return (e["input"], e["cached"], e["output"]) if e else None
+
+
+def _discount_path():
+    """折扣表路径: DISCOUNT_FILE 环境变量 > 与本模块同目录 discount.json"""
+    explicit = os.environ.get("DISCOUNT_FILE", "").strip()
+    if explicit:
+        return explicit
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "discount.json")
+
+
+def load_discounts():
+    """读取厂商×模型折扣表; 缺失/损坏返回 {} (所有模型 credit=null, 面板显示 --)。
+    结构: {"<provider>": {"<目录模型>": [{"from": "YYYY-MM-DD", "factor": x}, ...]}}
+    按生效日升序; _comment 键自动忽略。折扣率不出本模块"""
+    try:
+        with open(_discount_path(), "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"[warn] discount 折扣表不可用 ({e}), 所有模型 credit 将返回 null", flush=True)
+        return {}
+    out = {}
+    for provider, models in raw.items():
+        if provider.startswith("_") or not isinstance(models, dict):
+            continue
+        sub = {}
+        for model, hist in models.items():
+            if not isinstance(hist, list):
+                continue
+            entries = [e for e in hist if isinstance(e, dict)
+                       and isinstance(e.get("from"), str)
+                       and isinstance(e.get("factor"), (int, float))]
+            if entries:
+                entries.sort(key=lambda x: x["from"])
+                sub[model] = entries
+        if sub:
+            out[provider] = sub
+    return out
+
+
+def _discount_on(discounts, provider, cat_model, date_str):
+    """某天生效的折扣系数; 无条目返回 None (不默认原价, 防止漏维护静默按原价计量)"""
+    e = _price_on(discounts.get(provider, {}).get(cat_model, []), date_str)
+    return e["factor"] if e else None
+
+
+def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
+    """窗口 Credit 分项: 逐日 Σ (未命中×input + 命中×cached + 输出×output) × 折扣 ÷ 百万,
+    目录价与折扣各自按当日生效值分段求和。providers 为 VMP 模型 label -> provider。
+    返回 {"total", "input", "cached", "output"} (单位 Credit);
+    目录外模型 / 无折扣条目 / 无 provider 归属返回 None (面板 --)"""
+    cat_model = _catalog_model_for(model_label, catalog)
+    provider = providers.get(model_label)
+    if not cat_model or not provider:
+        return None
+    agg = {"total": 0.0, "input": 0.0, "cached": 0.0, "output": 0.0}
+    has = False
+    for row in daily_rows:
+        price = _catalog_price_on(catalog, cat_model, row["date"])
+        factor = _discount_on(discounts, provider, cat_model, row["date"])
+        if price is None or factor is None:
+            continue
+        has = True
+        i = max(row["req_tokens"] - row["cached_tokens"], 0) * price[0] * factor / 1e6
+        c = row["cached_tokens"] * price[1] * factor / 1e6
+        o = row["rsp_tokens"] * price[2] * factor / 1e6
+        agg["input"] += i
+        agg["cached"] += c
+        agg["output"] += o
+        agg["total"] += i + c + o
+    return agg if has else None
+
+
 # ---------------------------------------------------------------- PromQL 查询编排
 
 
@@ -517,11 +662,12 @@ def _model_daily_one(consumer, ds, eval_ts, window, key, metric, auth):
 
 
 def vmp_model_daily(consumer, window, auth=None):
-    """窗口内 逐日 × 逐模型 的 req/rsp tokens (面板 Credit 按日生效系数分段计量用)。
+    """窗口内 逐日 × 逐模型 的 req/rsp/cached tokens (服务端 Credit 分段计量 +
+    旧面板按日生效系数分段自算共用同一份数据)。
     历史天 [1d]@次日零点; 当日 [至今]@now; 无流量日补 0, 日期逐日连续。"""
     today0 = today_start_ts()
     day_starts = window_day_starts(window)
-    metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens")]
+    metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens", "cached_tokens")]
     cells = {}  # model -> {day_start -> {key: value}}
     with ThreadPoolExecutor(max_workers=DAILY_QUERY_WORKERS) as pool:
         futs = []
@@ -539,10 +685,12 @@ def vmp_model_daily(consumer, window, auth=None):
         for ds in day_starts:
             cell = days.get(ds, {})
             req, rsp = cell.get("req_tokens", 0.0), cell.get("rsp_tokens", 0.0)
+            cached = cell.get("cached_tokens", 0.0)
             rows.append({
                 "date": fmt_date(ds),
                 "req_tokens": round(req),
                 "rsp_tokens": round(rsp),
+                "cached_tokens": round(cached),
                 "total_tokens": round(req + rsp),
             })
         out[model] = rows
@@ -601,6 +749,23 @@ def vmp_hourly(consumer, hours, auth=None):
     return rows
 
 
+def vmp_model_providers(consumer, window, auth=None):
+    """窗口内 model -> provider 映射 (同一 model 多 provider 时取流量最大者)。
+    provider 为 VMP provider label 中文名 (火山/智谱/...), 即折扣表的厂商键。
+    Credit 计量按 厂商×目录模型 取折扣, 归属从 VMP 查询天然获得, 无需 id 前缀约定"""
+    w = window_span(window)
+    q = f'sum by (model, provider) (sum_over_time(request_count{{consumer="{esc(consumer)}"}}[{w}]))'
+    result = vmp_instant(q, auth=auth)
+    best = {}
+    for r in result:
+        m = r.get("metric", {}).get("model", "")
+        p = r.get("metric", {}).get("provider", "")
+        val = float(r["value"][1])
+        if m and p and val > best.get(m, ("", 0.0))[1]:
+            best[m] = (p, val)
+    return {m: p for m, (p, _) in best.items()}
+
+
 # ---------------------------------------------------------------- 缓存
 
 
@@ -640,6 +805,7 @@ MOCK_MODELS = [
     ("glm-5.2", "智谱", 925708, 198445, 50, 959.8, 318, 184930),
     ("qwen3.7-max", "百炼", 281275, 114634, 161, 1342.5, 79, 52310),
     ("MiniMax-M3", "稀宇", 180253, 40469, 88, 812.4, 120, 27460),
+    ("hy3", "火山", 90000, 30000, 30, 500.0, 60, 10000),  # 无价目条目, 验证 credit=null 降级
 ]
 
 MOCK_DAILY_BASE = {
@@ -647,6 +813,27 @@ MOCK_DAILY_BASE = {
     "rsp_tokens": 430_000,
     "req_cached_tokens": 360_000,
     "request_count": 160,
+}
+
+# mock 目录价 (假数据): 与 MOCK_MODELS 模型对齐, 含 2026-10-20 目录价变更 (验证分段);
+# hy3 故意不在目录 (目录外模型, 验证 credit=null 降级)
+MOCK_CATALOG = {
+    "deepseek-v4-pro":     [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
+    "doubao-seed-2.1-pro": [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
+    "glm-5.2":             [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
+    "qwen3.7-max":         [{"from": "2026-08-01", "input": 2.00, "cached": 0.40, "output": 6.00},
+                            {"from": "2026-10-20", "input": 2.50, "cached": 0.50, "output": 7.50}],
+    "MiniMax-M3":          [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
+}
+
+# mock 折扣表: 全部 1.0 (无折扣语义), 不携带任何真实折扣信息; 厂商键=VMP provider label
+MOCK_DISCOUNT = {
+    "火山":  {"deepseek-v4-pro": [{"from": "2026-08-01", "factor": 1.00}],
+             "doubao-seed-2.1-pro": [{"from": "2026-08-01", "factor": 1.00}]},
+    "智谱":  {"glm-5.2": [{"from": "2026-08-01", "factor": 1.00}]},
+    "百炼":  {"qwen3.7-max": [{"from": "2026-08-01", "factor": 1.00}]},
+    "稀宇":  {"MiniMax-M3": [{"from": "2026-08-01", "factor": 1.00}]},
+    # 目录外模型 (hy3) 无条目 -> credit 恒为 None
 }
 
 
@@ -713,7 +900,15 @@ def _mock_vmp_get(path, params):
         else:
             factor = _mock_window_days(q) or 1.0
         rows = []
-        if by_provider:
+        if "by (model, provider)" in q:
+            per_model = {"req_tokens": 2, "rsp_tokens": 3, "request_count": 4, "req_cached_tokens": 7}
+            if metric in per_model:
+                idx = per_model[metric]
+                rows = [
+                    {"metric": {"model": r[0], "provider": r[1]}, "value": [eval_ts, f"{r[idx] * factor:.1f}"]}
+                    for r in MOCK_MODELS
+                ]
+        elif by_provider:
             agg = {}
             for _, p, req, rsp, cnt, _, _, cached in MOCK_MODELS:
                 slot = agg.setdefault(
@@ -809,13 +1004,20 @@ def endpoint_daily(consumer, params, auth):
 def endpoint_by_model(consumer, params, auth):
     window = get_window(params)
     window_span(window)  # 校验
-    # 窗口合计 + 逐日明细并发: daily 供面板按日生效的 Credit 系数分段计量
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    # 窗口合计 + 逐日明细 + 厂商归属 三路并发: 逐日明细供服务端按日生效价分段计量
+    # Credit, 也随响应下发供旧面板按日生效系数自算 (新面板只读行级 credit)
+    with ThreadPoolExecutor(max_workers=3) as pool:
         f_rows = pool.submit(vmp_breakdown, consumer, window, "model", auth)
         f_daily = pool.submit(vmp_model_daily, consumer, window, auth)
-        rows, model_daily = f_rows.result(), f_daily.result()
+        f_prov = pool.submit(vmp_model_providers, consumer, window, auth)
+        rows, model_daily, providers = f_rows.result(), f_daily.result(), f_prov.result()
     for r in rows:
-        r["daily"] = model_daily.get(r["model"], [])
+        daily = model_daily.get(r["model"], [])
+        r["daily"] = daily
+        bd = credit_for_daily(CATALOG, DISCOUNTS, providers, r["model"], daily)
+        r["credit"] = bd["total"] if bd else None
+        r["credit_breakdown"] = {"input": bd["input"], "cached": bd["cached"],
+                                 "output": bd["output"]} if bd else None
     return _maybe_mock_flag({
         "object": "list",
         "window": window,
@@ -902,6 +1104,13 @@ def endpoint_mock_models(consumer, params, auth):
 
 if MOCK_MODE:
     ROUTES["/v1/models"] = endpoint_mock_models
+
+# 折扣表启动加载: 仅服务端持有, 折扣不出函数; mock 模式缺文件时内置假数据兜底
+DISCOUNTS = load_discounts()
+CATALOG = CATALOG_PRICES
+if MOCK_MODE and not DISCOUNTS:
+    CATALOG = MOCK_CATALOG
+    DISCOUNTS = MOCK_DISCOUNT
 
 
 class Handler(BaseHTTPRequestHandler):

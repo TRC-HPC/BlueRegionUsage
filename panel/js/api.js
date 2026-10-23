@@ -87,6 +87,9 @@
   function daily(cfg, days) { return get(cfg, '/v1/usage/daily', { days: days }); }
   function hourly(cfg) { return get(cfg, '/v1/usage/hourly'); }
   function byModel(cfg, window_) { return get(cfg, '/v1/usage/by-model', { window: window_ }); }
+  // by-model 行契约: credit=服务端按日生效折后价计量的窗口总量 (null=目录外/价目或折扣缺失),
+  // credit_breakdown={input, cached, output} 三类分项 Credit (credit 为 null 时同为 null);
+  // daily 明细保留供旧面板按日分段及降级口径使用
   function byProvider(cfg, window_) { return get(cfg, '/v1/usage/by-provider', { window: window_ }); }
   function performance(cfg, hours, groupBy) {
     return get(cfg, '/v1/usage/performance', { hours: hours, group_by: groupBy || 'model' });
@@ -99,8 +102,8 @@
    * 成功返回 { ok:true, consumer, models:[{id, credit, creditHistory}...], modelIds:[id...] }
    * 403 时返回 { ok:true, restricted:true, models:[], modelIds:[] }——Key 有效仅被限制（如超量封禁），
    * 视为登录成功以放行用量查询；模型目录此时拿不到，由调用方回退本地缓存
-   * credit 为当日生效计量系数；creditHistory 为版本历史 [{from, credit}] 按生效日升序
-   * （函数旧版无 credit_history 时为空数组，面板回退"总量×当前系数"的平铺算法）
+   * 新后端 Credit 由 by-model 行级下发，models 的 credit/creditHistory 仅作旧后端回退计量用，
+   * 仍容错解析（函数旧版无 credit_history 时为空数组，面板回退"总量×当前系数"的平铺算法）
    */
   function testConnection(cfg) {
     return models(cfg).then(

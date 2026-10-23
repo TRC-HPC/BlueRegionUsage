@@ -3,9 +3,11 @@
  * 视图：#view-onboarding（引导）/ #view-panel（面板）
  * token 口径：req_tokens 含缓存命中（OpenAI 规范），展示拆分为
  *   输入（缓存未命中）= req_tokens - cached_tokens、输入（缓存命中）、输出
- * Credit 口径：逐日分段 —— 每日 Credit = 当日总 Tokens × 当日生效系数 ÷ 百万，
+ * Credit 口径：服务端计量 —— by-model 行级 credit 直读（折后单价×分类 token，
+ *   按日生效价分段求和，价目/折扣不出服务端）；
+ *   行无 credit（旧后端）时回退逐日分段：每日总 Tokens × 当日生效系数 ÷ 百万，
  *   系数版本历史来自 /v1/models 的 credit_history（[from, 下一条 from) 区间生效）；
- *   无 daily 明细（旧后端）或无历史（旧目录）时回退 总量 × 当前系数
+ *   再无历史（旧目录）时回退 总量 × 当前系数；均无返回 null（展示 --）
  */
 (function () {
   'use strict';
@@ -50,9 +52,9 @@
   var state = {
     cfg: null,              // 生效配置
     consumer: '',           // 网关注入的消费者 ID（/v1/models 回显）
-    modelCatalog: [],       // 网关可用模型列表 [{id, credit, creditHistory}]
-    creditMap: {},          // 模型 id -> 当前生效 Credit 系数（null = 未提供，展示降级 --）
-    creditHistMap: {},      // 模型 id -> [{from, credit}] 系数版本历史（按生效日升序）
+    modelCatalog: [],       // 网关可用模型列表 [{id, credit, creditHistory}]（系数仅旧计量回退用）
+    creditMap: {},          // 模型 id -> 当前生效 Credit 系数（旧后端回退计量用；null = 未提供）
+    creditHistMap: {},      // 模型 id -> [{from, credit}] 系数版本历史（旧后端回退计量用）
     catalogSyncedAt: null,  // 模型目录最近一次成功同步时间（Date，来自缓存或本次请求）
     period: 'today',
     cooldownTimer: null,
@@ -198,11 +200,13 @@
   }
 
   /**
-   * 单行 by-model 的 Credit 估算用量：
-   * 有 daily 逐日明细 → Σ 当日总Tokens × 当日生效系数 ÷ 百万（跨系数变更正确分段）；
-   * 无 daily（旧后端）→ 回退 窗口总量 × 当前系数 ÷ 百万；无系数返回 null（展示 --）
+   * 单行 by-model 的 Credit 用量（三级回退）：
+   * 1) 行级 credit（新后端：服务端按日生效折后价算好的窗口用量）→ 直读；
+   * 2) 行无 credit 但有 daily 明细 + 目录系数 → Σ 当日总Tokens × 当日生效系数 ÷ 百万（旧后端兼容）；
+   * 3) 无 daily（旧后端）→ 窗口总量 × 当前系数 ÷ 百万；无系数返回 null（展示 --）
    */
   function modelCreditUsage(r) {
+    if (typeof r.credit === 'number') return r.credit;
     var i, c, sum = 0, has = false;
     if (r.daily && r.daily.length) {
       for (i = 0; i < r.daily.length; i++) {
@@ -258,7 +262,25 @@
     } else {
       el.textContent = valText;
     }
-    el.title = sum === null ? '模型目录未返回 Credit 系数' : 'Σ 逐日（模型总Tokens × 当日生效 Credit 系数）÷ 1,000,000（估算）';
+    var bdTip = '';
+    if (sum !== null) {
+      var bd = { input: 0, cached: 0, output: 0 };
+      var hasBd = false;
+      list.forEach(function (r) {
+        if (r.credit_breakdown) {
+          hasBd = true;
+          bd.input += r.credit_breakdown.input;
+          bd.cached += r.credit_breakdown.cached;
+          bd.output += r.credit_breakdown.output;
+        }
+      });
+      if (hasBd) {
+        bdTip = '\n输入未命中 ' + bd.input.toFixed(4) + ' · 缓存命中 ' + bd.cached.toFixed(4) +
+                ' · 输出 ' + bd.output.toFixed(4);
+      }
+    }
+    el.title = sum === null ? '后端未提供计量数据（价目缺失且目录无系数）'
+      : '服务端按日生效价目与折扣计量：Σ 逐日（未命中×输入价 + 命中×缓存价 + 输出×输出价），单价单位 Credit/百万 Tokens' + bdTip;
     renderCreditRemain(sum);
   }
 
@@ -311,7 +333,7 @@
     if (hint) hide(hint);
 
     if (used === null) {
-      meta.textContent = '本月有调用记录，但模型目录未返回 Credit 系数，无法估算本月用量';
+      meta.textContent = '本月有调用记录，但后端未提供计量数据（价目缺失且目录无系数），无法统计本月用量';
       note.textContent = '';
       note.className = 'quota-note';
       fill.style.width = '0';
@@ -793,16 +815,8 @@
     state.creditHistMap = hist;
   }
 
-  /** 目录表系数单元格 tooltip：版本历史逐行 'YYYY-MM-DD 起 x.xx' */
-  function creditHistoryTip(m) {
-    var hist = m.creditHistory || [];
-    if (!hist.length) return '';
-    return 'Credit 系数生效历史：\n' + hist.map(function (e) {
-      return e.from + ' 起 ' + Number(e.credit).toFixed(2);
-    }).join('\n');
-  }
-
-  /** 目录表：三对"模型 | Credit 系数"列紧凑排布；系数缺失显示 --，悬停看版本历史；
+  /** 目录卡：紧凑网格（4 列，首行为表头），格内 = 模型名 + 当前生效 Credit 系数（两位小数），
+   *  按模型名称升序；系数色阶呈现贵贱（青绿=便宜 → 橙红=贵），悬停系数看生效历史；
    *  使用缓存目录时标题标记最近同步时间 */
   function renderModelCatalog(models) {
     var note = $('catalog-sync-note');
@@ -818,34 +832,61 @@
       }
     }
     $('catalog-count').textContent = models.length ? '（' + models.length + ' 个）' : '';
-    var tbody = $('catalog-tbody');
-    tbody.innerHTML = '';
+    var box = $('catalog-grid');
+    box.innerHTML = '';
+    box.title = '按模型名称升序；系数颜色越暖表示越贵（青绿=便宜 → 橙红=贵），悬停查看生效历史';
     if (!models.length) {
-      var tr0 = document.createElement('tr');
-      var c0 = td('暂无可用模型');
-      c0.colSpan = 6;
-      tr0.appendChild(c0);
-      tbody.appendChild(tr0);
+      box.textContent = '暂无可用模型';
       return;
     }
-    var PER_ROW = 3;
-    for (var i = 0; i < models.length; i += PER_ROW) {
-      var tr = document.createElement('tr');
-      for (var j = 0; j < PER_ROW; j++) {
-        var m = models[i + j];
-        if (m) {
-          tr.appendChild(td(m.id, 'mono'));
-          var cell = td(m.credit === null || m.credit === undefined ? '--' : Number(m.credit).toFixed(2), 'num');
-          var tip = creditHistoryTip(m);
-          if (tip) cell.title = tip;
-          tr.appendChild(cell);
-        } else {
-          tr.appendChild(td(''));
-          tr.appendChild(td(''));
-        }
-      }
-      tbody.appendChild(tr);
+    // 表头行：与 4 列数据格对齐（模型名左 / 系数右）
+    for (var c = 0; c < 4; c++) {
+      var hc = document.createElement('div');
+      hc.className = 'catalog-head-cell';
+      var hl = document.createElement('span');
+      hl.textContent = '模型';
+      var hr = document.createElement('span');
+      hr.textContent = 'Credit 系数';
+      hc.appendChild(hl);
+      hc.appendChild(hr);
+      box.appendChild(hc);
     }
+    var items = models.slice().sort(function (a, b) {
+      var ka = a.id.toLowerCase(), kb = b.id.toLowerCase();
+      return ka > kb ? 1 : ka < kb ? -1 : (a.id > b.id ? 1 : -1);
+    });
+    var val = function (m) { return (m && typeof m.credit === 'number') ? m.credit : null; };
+    var nums = items.map(val).filter(function (v) { return v !== null; });
+    var lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
+    var colorOf = function (v) {
+      if (v === null) return '';
+      var t = hi > lo ? (v - lo) / (hi - lo) : 0;
+      return 'hsl(' + (155 - t * 125).toFixed(0) + ', 62%, 38%)';  // 155 青绿 -> 30 橙红
+    };
+    items.forEach(function (m) {
+      var item = document.createElement('div');
+      item.className = 'cat-item';
+      var idEl = document.createElement('span');
+      idEl.className = 'cat-id mono';
+      idEl.textContent = m.id;
+      idEl.title = m.id;
+      var v = val(m);
+      var cEl = document.createElement('span');
+      cEl.className = 'cat-credit';
+      cEl.textContent = v === null ? '--' : v.toFixed(2);
+      cEl.style.color = colorOf(v);
+      var hist = state.creditHistMap[m.id] || [];
+      if (hist.length) {
+        cEl.title = '系数生效历史：' + hist.map(function (h) {
+          return h.from + ' 起 ' + Number(h.credit).toFixed(2);
+        }).join(' → ');
+      } else if (v !== null) {
+        cEl.title = '当前生效 Credit 系数';
+      }
+      item.appendChild(idEl);
+      item.appendChild(cEl);
+      box.appendChild(item);
+    });
   }
 
   // ---------- 明细表 ----------
@@ -858,7 +899,10 @@
     total_tokens: function (r) { return r.total_tokens; },
     cache_hit_rate: function (r) { return r._cacheRate; },
     credit: function (r) { return r._credit; },
-    share: function (r) { return r.share; }
+    credit_input: function (r) { return r._creditInput; },
+    credit_cached: function (r) { return r._creditCached; },
+    credit_output: function (r) { return r._creditOutput; },
+    share: function (r) { return r.share }
   };
 
   function renderTable(list) {
@@ -873,6 +917,10 @@
       c._uncached = Math.max((r.req_tokens || 0) - cached, 0);
       c._cacheRate = r.req_tokens > 0 ? cached / r.req_tokens : null;
       c._credit = modelCreditUsage(r);
+      c._creditBreakdown = r.credit_breakdown || null;
+      c._creditInput = r.credit_breakdown ? r.credit_breakdown.input : null;
+      c._creditCached = r.credit_breakdown ? r.credit_breakdown.cached : null;
+      c._creditOutput = r.credit_breakdown ? r.credit_breakdown.output : null;
       return c;
     });
     state.tableRows = rows;
@@ -907,10 +955,22 @@
       var tr = document.createElement('tr');
       tr.appendChild(td(r.model));
       tr.appendChild(td(F.fullNumber(r.request_count), 'num'));
-      tr.appendChild(td(F.fullNumber(r._uncached), 'num'));
-      tr.appendChild(td(F.fullNumber(r.cached_tokens || 0), 'num'));
-      tr.appendChild(td(F.fullNumber(r.rsp_tokens), 'num'));
-      tr.appendChild(td(F.credit(r._credit), 'num'));
+      tr.appendChild(td(F.fullNumber(r._uncached), 'num col-tokens'));
+      tr.appendChild(td(F.fullNumber(r.cached_tokens || 0), 'num col-tokens'));
+      tr.appendChild(td(F.fullNumber(r.rsp_tokens), 'num col-tokens'));
+      tr.appendChild(td(F.fullNumber(r.total_tokens), 'num col-tokens'));
+      var cTd = td(F.credit(r._credit), 'num col-credit');
+      if (r._creditBreakdown) {
+        var b = r._creditBreakdown;
+        cTd.title = '输入未命中 ' + b.input.toFixed(4) + ' · 缓存命中 ' + b.cached.toFixed(4) +
+                    ' · 输出 ' + b.output.toFixed(4) + ' Credit';
+      } else if (r._credit === null) {
+        cTd.title = '后端未提供计量数据（目录外模型 / 价目或折扣缺失）';
+      }
+      tr.appendChild(td(F.credit(r._creditInput), 'num col-credit'));
+      tr.appendChild(td(F.credit(r._creditCached), 'num col-credit'));
+      tr.appendChild(td(F.credit(r._creditOutput), 'num col-credit'));
+      tr.appendChild(cTd);
       tr.appendChild(td(r._cacheRate === null ? '--' : F.hitRate(r._cacheRate), 'num'));
       tr.appendChild(td(F.hitRate(r.share), 'num'));
       tbody.appendChild(tr);
@@ -927,7 +987,7 @@
   // ---------- CSV 导出 ----------
   function exportCsv() {
     if (!state.tableRows.length) return;
-    var header = ['模型', '请求数', '输入 Tokens（缓存未命中）', '输入 Tokens（缓存命中）', '输出 Tokens', 'Credit 用量（估算）', '缓存命中率', '占比'];
+    var header = ['模型', '请求数', '输入 Tokens（缓存未命中）', '输入 Tokens（缓存命中）', '输出 Tokens', 'Tokens 合计', 'Credit 输入（缓存未命中）', 'Credit 输入（缓存命中）', 'Credit 输出', 'Credit 合计', '缓存命中率', '占比'];
     var key = state.tableSort.key, dir = state.tableSort.dir;
     var getter = SORT_KEYS[key] || SORT_KEYS.total_tokens;
     var rows = state.tableRows.slice().sort(function (a, b) {
@@ -945,6 +1005,10 @@
         r._uncached,
         r.cached_tokens || 0,
         r.rsp_tokens,
+        r.total_tokens,
+        r._creditInput === null ? '--' : r._creditInput.toFixed(4),
+        r._creditCached === null ? '--' : r._creditCached.toFixed(4),
+        r._creditOutput === null ? '--' : r._creditOutput.toFixed(4),
         r._credit === null ? '--' : r._credit.toFixed(4),
         r._cacheRate === null ? '--' : F.hitRate(r._cacheRate),
         F.hitRate(r.share)
@@ -1247,6 +1311,17 @@
   function init() {
     // http:// 协议打开的黄色警告横幅（file:// 与 https:// 不提示）
     if (location.protocol === 'http:') show($('insecure-banner'));
+
+    // Credit 计量口径升级公告：点击关闭并记忆（一次性提示）
+    var up = $('upgrade-notice');
+    if (up && !localStorage.getItem('notice-credit-v2-dismissed')) {
+      up.title = '点击关闭且不再提示';
+      up.addEventListener('click', function () {
+        localStorage.setItem('notice-credit-v2-dismissed', '1');
+        hide(up);
+      });
+      show(up);
+    }
 
     // 周期切换
     Array.prototype.forEach.call(document.querySelectorAll('#period-seg button'), function (btn) {

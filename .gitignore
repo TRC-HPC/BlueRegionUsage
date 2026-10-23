@@ -16,6 +16,9 @@ functions/models/
 functions/echo/
 HANDOFF.md
 
+# ===== 厂商折扣表（商务敏感，严禁提交；模板见 discount.example.json）=====
+/functions/ops/discount.json
+
 # ===== Python =====
 __pycache__/
 *.pyc

@@ -391,17 +391,20 @@ body {
 /* ---------- 可用模型目录（表格：模型 ID + Credit 系数，三对列紧凑排布） ---------- */
 .card-catalog { margin-bottom: 12px; }
 .catalog-count { font-weight: 400; font-size: 12px; color: var(--text-secondary); }
-.catalog-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.catalog-table th, .catalog-table td {
-  padding: 6px 12px;
-  text-align: left;
+/* 可用模型目录: 4 列紧凑网格(首行表头), 模型名升序, 系数色阶(青绿=便宜 -> 橙红=贵) */
+.catalog-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 12px; }
+.catalog-head-cell {
+  display: flex; justify-content: space-between; gap: 10px;
+  padding: 4px 8px; font-size: 11px; font-weight: 600; color: var(--text-secondary);
   border-bottom: 1px solid var(--border);
-  white-space: nowrap;
 }
-.catalog-table th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
-.catalog-table th.num, .catalog-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
-.catalog-table td.mono { font-family: Consolas, monospace; font-size: 12px; }
-.catalog-table tbody tr:last-child td { border-bottom: none; }
+.cat-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 5px 8px; border-radius: 6px; font-size: 12px;
+}
+.cat-item:hover { background: rgba(127,127,127,.07); }
+.cat-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-credit { font-weight: 600; font-variant-numeric: tabular-nums; flex-shrink: 0; cursor: help; }
 
 /* ---------- 明细表 ---------- */
 .table-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
@@ -425,6 +428,14 @@ body {
 #model-table th.sort-asc::after { content: " ▲"; font-size: 10px; }
 #model-table th.sort-desc::after { content: " ▼"; font-size: 10px; }
 #model-table tbody tr:hover { background: rgba(127,127,127,.06); }
+
+/* 明细表分组着色: 用量 Tokens = 青, Credit = 琥珀; 表头深、数据列浅, 跨行视觉对齐分组 */
+#model-table th.col-tokens { background: rgba(14,116,144,.14); }
+#model-table th.col-credit { background: rgba(180,83,9,.14); }
+#model-table td.col-tokens { background: rgba(14,116,144,.05); }
+#model-table td.col-credit { background: rgba(180,83,9,.05); }
+#model-table tbody tr:hover td.col-tokens { background: rgba(14,116,144,.10); }
+#model-table tbody tr:hover td.col-credit { background: rgba(180,83,9,.10); }
 
 /* ---------- 页脚 ---------- */
 .panel-footer {

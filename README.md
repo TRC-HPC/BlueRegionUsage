@@ -52,7 +52,7 @@ panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN�
 ## 面板功能
 
 - 今日 / 本周 / 本月（UTC+8 日历对齐）三周期切换，KPI 环比徽章（较昨日 / 上周 / 上月）
-- Credit 用量估算：按日分段计量（每日总 Tokens × 当日生效系数 ÷ 百万），跨系数变更自动分段；系数缺失自动降级
+- Credit 用量：服务端按日分段计量（未命中×input + 命中×cached + 输出×output 折后价 ÷ 百万，跨价格变更自动分段），随 by-model 行级下发；价目缺失时自动降级（旧后端系数回退或 `--`）
 - 输入 Tokens 按 OpenAI 规范拆分：缓存未命中 / 缓存命中 / 输出分别展示
 - Credit 限额提醒：可配置每日 / 每周 / 每月限额（config.js 或页面内「配置限额」），Credit 卡显示离限额差额（未超绿 / 超出红）；本月 pacing 进度条按「月限额÷当月天数×第几天」衡量消耗进度，超额橙色告警（设计见 docs/credit-quota-design.md）
 - 每日趋势、今日分时、模型分布、供应商分布图表，模型明细表排序 + CSV 导出
@@ -60,7 +60,7 @@ panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN�
 
 ## 配套 /v1/models 端点（需自建）
 
-面板除 `/v1/usage/*` 外还调用网关上现有的 `GET /v1/models`（OpenAI 兼容模型列表），用于连通性检测与 Credit 计量。本项目使用的定制版与具体模型目录、计量系数耦合，未包含在本仓库。如需完整体验，请自建返回如下形状的端点：
+面板除 `/v1/usage/*` 外还调用网关上现有的 `GET /v1/models`（OpenAI 兼容模型列表），用于连通性检测与模型目录展示。本项目使用的定制版与具体模型目录耦合，未包含在本仓库。如需完整体验，请自建返回如下形状的端点：
 
 ```json
 {
@@ -75,9 +75,18 @@ panel/               # 零构建静态可视化面板（原生 JS + ECharts CDN�
 ```
 
 - `consumer`：回显当前消费者 ID（网关在 key-auth 通过后注入身份头，函数回显即可）；
-- `credit` / `credit_history`（可选）：模型计量系数及其版本历史（区间语义 `[from, 下一条 from)`），面板据此按日分段估算 Credit 用量。
+- `credit` / `credit_history`（可选）：模型计量系数及其版本历史（区间语义 `[from, 下一条 from)`）。仅旧版计量链路回退用——新版 Credit 由 `/v1/usage/by-model` 行级 `credit` 字段直接下发，系数不再参与新面板计算。
 
-缺少 `consumer` / `credit` 字段时面板自动降级（用量查询不受影响，连通徽标与 Credit 展示降级为 `--`）。
+缺少 `consumer` / `credit` 字段时面板自动降级（用量查询不受影响，连通徽标降级为 `--`）。
+
+## Credit 计量与价目
+
+`/v1/usage/by-model` 每行携带服务端算好的 `credit`（窗口 Credit 用量，目录外/无折扣的模型为 `null`）。折后价 = **目录价 × 厂商折扣**，两段分离：
+
+- **目录价（公开）**：按模型维度（与厂商无关，不同厂商同目录模型同价），内置于 `vefaas_ops.py` 的 `CATALOG_PRICES`，结构 `{"<目录模型>": [{"from": "YYYY-MM-DD", "input": x, "cached": y, "output": z}, ...]}`，生效日升序、区间语义 `[from, 下一条 from)`，单位 Credit / 百万 tokens（折扣前）；属公开信息，直接在代码中维护；
+- **厂商折扣（商务敏感）**：按 `厂商 × 目录模型` 维度维护在 `discount.json`（唯一日常维护对象），结构 `{"<厂商>": {"<目录模型>": [{"from": "YYYY-MM-DD", "factor": 系数}, ...]}}`；厂商键为 VMP provider label（中文名），归属查询时从 VMP 天然获得；部署时复制 [`discount.example.json`](functions/ops/discount.example.json) 为 `functions/ops/discount.json` 并随函数部署包注入，该文件已被 `.gitignore` 锚定忽略，**严禁提交**；
+- 模型 label 与目录键对应：精确命中，或 `厂商/` 前缀 + 目录键结尾（如 `volcengine/deepseek-v4.1-flash` → `deepseek-v4.1-flash`）；
+- 折扣/折后单价不出服务端，面板只接收算好的 `credit` 数值；折扣表缺失或某模型无条目时对应行 `credit` 为 `null`（显示 `--`，不会静默按原价计量），其余功能不受影响。
 
 ## Roadmap
 

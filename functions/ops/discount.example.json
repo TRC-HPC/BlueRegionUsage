@@ -1,0 +1,15 @@
+{
+  "_comment": "厂商×模型折扣表模板（假数据，可另存为 discount.json 使用）。这是唯一需要日常维护的计量文件，严禁提交入库（/functions/ops/discount.json 已锚定忽略）。折后价 = 目录价 × factor：目录价为公开信息，内置于 vefaas_ops.py 的 CATALOG_PRICES（按模型维度、与厂商无关）；factor 为厂商×模型维度的折扣系数。结构: 厂商(VMP provider label 中文名) -> 目录模型名(与 CATALOG_PRICES 键一致) -> 按生效日升序的折扣历史；区间语义 [from, 下一条 from)。漏维护(无条目)的模型 credit 返回 null（面板显示 --），不会静默按原价计量。",
+  "火山": {
+    "deepseek-v4-pro": [{"from": "2026-08-01", "factor": 0.90}]
+  },
+  "百炼": {
+    "qwen3.7-max": [
+      {"from": "2026-08-01", "factor": 1.00},
+      {"from": "2026-09-14", "factor": 0.80}
+    ]
+  },
+  "你的厂商": {
+    "你的目录模型": [{"from": "2026-10-01", "factor": 1.00}]
+  }
+}

@@ -22,8 +22,9 @@
 
 ### 2.2 Credit 计算链路
 
-- Credit 是**估算值**，由 `by-model` 响应逐行计算：`modelCreditUsage(r)`（`app.js`）按 `daily` 逐日明细 × 当日生效 Credit 系数 ÷ 1e6 分段求和，系数来自 `/v1/models` 的 `credit` / `credit_history`（`state.creditMap` / `state.creditHistMap`）。
-- 「Credit 用量（估算）」卡片 `#kpi-credit` 由 `renderCreditKpi(list)` 渲染，列表为当前分页窗口的 `by-model` 数据。
+- Credit 为**服务端计量值**：`by-model` 每行携带 `credit`（窗口用量），由 ops 函数逐日分段计算（每日 未命中×目录价input + 命中×目录价cached + 输出×目录价output × 厂商折扣，÷ 1e6 求和，目录价与折扣各自按当日生效值分段）；目录价为公开的 `CATALOG_PRICES`（代码内置），厂商折扣为 git-ignored 的 `discount.json`（商务敏感），折扣/折后单价不出服务端，面板只接收算好的数值；厂商归属取 VMP provider label。
+- 面板 `modelCreditUsage(r)`（`app.js`）三级回退：行级 `credit` 直读 → 旧后端（行无 credit 但有 `daily` 明细）Σ 逐日 total_tokens × 当日生效系数（系数来自 `/v1/models` 的 `credit` / `credit_history`，即 `state.creditMap` / `state.creditHistMap`）→ 窗口总量 × 当前系数 → 均无返回 `null`（展示 `--`）。
+- 「Credit 用量」卡片 `#kpi-credit` 由 `renderCreditKpi(list)` 渲染，列表为当前分页窗口的 `by-model` 数据。
 
 ### 2.3 分页（今日 / 本周 / 本月）
 
