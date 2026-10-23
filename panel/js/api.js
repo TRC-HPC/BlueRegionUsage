@@ -19,10 +19,14 @@
       // 403 = Key 有效但被限制（如超量临时封禁）：鉴权已通过，仅资源不可访问
       return { status: 403, code: 'restricted', message: 'API Key 有效但被限制访问（403），可能已被临时封禁' };
     }
+    if (status === 404) {
+      // 404 多为网关地址配置问题 (如多带 /v1 后缀), 给出可操作的排查方向
+      return { status: 404, code: 'http', message: '网关返回错误（HTTP 404）：请检查网关地址配置（是否多带 /v1 后缀）' };
+    }
     if (typeof status === 'number') {
       return { status: status, code: 'http', message: '网关返回错误（HTTP ' + status + '）' };
     }
-    return { status: null, code: 'network', message: '网络失败：地址不可达或 CORS 未放行' };
+    return { status: null, code: 'network', message: '网络失败：地址不可达、CORS 未放行或网关地址有误' };
   }
 
   /**
@@ -34,7 +38,9 @@
    */
   function get(cfg, path, params) {
     return new Promise(function (resolve, reject) {
-      var base = String(cfg.gatewayBaseUrl || '').replace(/\/+$/, '');
+      // 规范化网关地址: 去尾斜杠, 并容错去掉误填的 /v1 版本后缀
+      // (面板请求的 path 自带 /v1 前缀, base 若再带 /v1 会拼出 /v1/v1/... 导致网关 404)
+      var base = String(cfg.gatewayBaseUrl || '').replace(/\/+$/, '').replace(/\/v\d+(\.\d+)?$/, '');
       var url;
       try {
         url = new URL(base + path);

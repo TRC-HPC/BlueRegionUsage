@@ -124,7 +124,8 @@
         textStyle: { fontSize: 12 }
       },
       grid: { left: 8, right: 16, top: 40, bottom: 28, containLabel: true },
-      xAxis: { type: 'category', data: labels, axisTick: { alignWithLabel: true } },
+      // hideOverlap: 标签密集 (月视图 31 天/分时 24 小时) 时自动抽稀, 避免 axisLabel 互相重叠
+      xAxis: { type: 'category', data: labels, axisTick: { alignWithLabel: true }, axisLabel: { hideOverlap: true } },
       yAxis: [
         { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
         { type: 'value', splitLine: { show: false }, axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } }
