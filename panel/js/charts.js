@@ -24,7 +24,8 @@
     // 容器尺寸变化（切周期 grid 通铺/窗口缩放/卡片显隐）时自动 resize 画布
     if (window.ResizeObserver && !observers[name]) {
       observers[name] = new ResizeObserver(function () {
-        if (instances[name] && !instances[name].isDisposed()) instances[name].resize();
+        // 隐藏卡片（display:none，如非今日周期的分时卡）尺寸归 0，跳过避免 0×0 resize
+        if (el.clientWidth > 0 && instances[name] && !instances[name].isDisposed()) instances[name].resize();
       });
       observers[name].observe(el);
     }
@@ -60,7 +61,13 @@
   }
 
   function resizeAll() {
-    Object.keys(instances).forEach(function (k) { instances[k].resize(); });
+    Object.keys(instances).forEach(function (k) {
+      var inst = instances[k];
+      if (!inst || inst.isDisposed()) return;
+      var dom = inst.getDom();
+      if (dom && dom.clientWidth === 0) return; // 隐藏卡片跳过
+      inst.resize();
+    });
   }
 
   // 窗口尺寸变化时统一 resize（防抖）

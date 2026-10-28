@@ -295,7 +295,9 @@ body {
   display: grid;
   gap: 12px;
   margin-bottom: 12px;
-  grid-template-columns: 1fr;
+  /* minmax(0,1fr) 而非 1fr：ECharts 画布根节点是流内固定像素宽元素，
+     1fr(=minmax(auto,1fr)) 的内容最小值会被旧画布宽度钉死，切周期/缩窗口后列缩不回去 */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "trend" "hourly" "model" "provider";
 }
 #card-trend { grid-area: trend; }
@@ -306,7 +308,7 @@ body {
 /* ≥1024px：2×2 均分网格（趋势|分时 一行、模型|供应商 一行）；非今日无分时卡，趋势通铺 */
 @media (min-width: 1024px) {
   .charts-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas:
       "trend hourly"
       "model provider";
