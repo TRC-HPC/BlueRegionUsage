@@ -22,7 +22,7 @@
 
 ### 2.2 Credit 计算链路
 
-- Credit 为**服务端计量值**：`by-model` 每行携带 `credit`（窗口用量），由 ops 函数逐日分段计算（每日 未命中×目录价input + 命中×目录价cached + 输出×目录价output × 厂商折扣，÷ 1e6 求和，目录价与折扣各自按当日生效值分段）；目录价为公开的 `CATALOG_PRICES`（代码内置），厂商折扣为 git-ignored 的 `discount.json`（商务敏感），折扣/折后单价不出服务端，面板只接收算好的数值；厂商归属取 VMP provider label。
+- Credit 为**服务端计量值**：`by-model` 每行携带 `credit`（窗口用量），由 ops 函数逐日分段计算（每日 未命中×目录价input + 命中×目录价cached + 输出×目录价output × 厂商折扣，÷ 1e6 求和，目录价与折扣各自按当日生效值分段）；目录价为公开的 `CATALOG_PRICES`（代码内置），厂商折扣为 git-ignored 的 `discount.json`（商务敏感），折扣/折后单价不出服务端，面板只接收算好的数值；厂商归属取 VMP provider label。同一行的 `daily[]` 逐日明细还携带该日 `credit`（该日无生效价目/折扣为 `null`，旧后端无该字段），供趋势图叠加每日 Credit 折线。
 - 面板 `modelCreditUsage(r)`（`app.js`）三级回退：行级 `credit` 直读 → 旧后端（行无 credit 但有 `daily` 明细）Σ 逐日 total_tokens × 当日生效系数（系数来自 `/v1/models` 的 `credit` / `credit_history`，即 `state.creditMap` / `state.creditHistMap`）→ 窗口总量 × 当前系数 → 均无返回 `null`（展示 `--`）。
 - 「Credit 用量」卡片 `#kpi-credit` 由 `renderCreditKpi(list)` 渲染，列表为当前分页窗口的 `by-model` 数据。
 
@@ -130,7 +130,20 @@ fetchAll(cfg)
 
 ### 4.5 竞态处理
 
-`Credit` 系数来自 `/v1/models`（`refreshConnBadge` 异步），与 `by-model` 并行返回，存在先于系数落库的竞态。方案：`setModelCatalog` 完成后，若已有缓存的 `byModel` / `byModelMonth`，则**补渲染** `renderCreditKpi` / `renderQuotaBar`。
+`Credit` 系数来自 `/v1/models`（`refreshConnBadge` 异步），与 `by-model` 并行返回，存在先于系数落库的竞态。方案：`setModelCatalog` 完成后，若已有缓存的 `byModel` / `byModelMonth`，则**补渲染** `renderCreditKpi` / `renderQuotaBar` / 趋势图 Credit 折线。
+
+### 4.6 每日 Credit 折线（本次新增）
+
+> 完整设计（契约、降级、边界、验收）见 [daily-credit-trend.md](daily-credit-trend.md)；本节仅保留与限额/pacing 卡相关的摘要。
+
+- **展示**：并入「每日用量趋势」图，在 tokens 堆叠柱 + 请求数折线之外增加一条 Credit 折线，使用右侧第三个独立副轴（品红，与请求数金色区分），tooltip 按 `F.credit` 显示两位小数；图例可滚动，窄屏不挤压绘图区。
+- **口径**：仅覆盖**当前自然月 1 日至今**。数据源为已拉取的 `byModelMonth`（`period=month` 时复用 `byModel`），逐模型 `daily[].credit` 按日期累加；趋势窗口超出本月的日期为 `null`，折线在这些日期断点而非补 0。
+- **降级**：
+  1. `daily[].credit` 为数字 → 直接累加（新后端，按当日生效价目/折扣）；
+  2. 为 `null` → 服务端明确该日无价目/折扣，断线且不回退旧系数；
+  3. 字段缺省但行级 `credit` 为数字（旧缓存）→ 按当日 tokens 占比分摊窗口总量，保证每日合计与 KPI 一致；
+  4. 行级 `credit` 也缺省（旧后端）→ 当日总 Tokens × 当日生效系数 ÷ 百万（与 `modelCreditUsage` 回退同口径）。
+- **取数**：`byModelMonth` 在今日/本周分页本就为月进度条拉取，本功能不新增任何请求；`loadAll` 中月数据晚于 `daily` 到达，故设置 `state.cache.trendPeriod` 并在月数据/目录系数到达后仅补渲染当前周期，避免把上一周期缓存画回。
 
 ## 5. 文件改动清单
 
@@ -160,4 +173,5 @@ fetchAll(cfg)
 
 ## 8. 修订记录
 
+- 2026-11-10：新增「每日 Credit 折线」——并入每日用量趋势图，口径为本月 1 日至今；后端 `by-model.daily[].credit` 下发服务端逐日分段结果，面板复用 `byModelMonth` 聚合，不新增请求。趋势窗口超出本月或当日无生效价目时断线，不补 0、不回退旧系数（仅旧后端/旧缓存才走系数回退）。
 - 2026-10-15：进度条口径由「已用 ÷ 匀速基准（满格 = 当天应花到的额度）」改为「已用 ÷ 月限额（满格 = 月限额）+ 匀速基准竖线」，并新增「月底预估」主句。原因：原实现满格含义与「额度消耗条」的直觉不一致，轨道无刻度、无基准标记，备注里唯一一个百分比既不是额度消耗比例、也没有说明参照物，使用者无法判断它想表达什么。同时把轨道底色由蓝色（易与"已用"填色混淆、且与图表系列色重号）改为中性灰，并把闪烁告警收敛到「已超月限额」（原实现任何超前匀速都闪烁，月初极易误报）。

@@ -285,7 +285,8 @@ export interface ByModelRow {
   /** 服务端按新口径算好的窗口 Credit（分类 token × 目录价 × 厂商折扣）；旧后端无此字段 */
   credit?: number | null
   credit_breakdown?: { input: number; cached: number; output: number } | null
-  daily?: Array<{ date: string; req_tokens: number; rsp_tokens: number; total_tokens: number }>
+  /** daily[].credit = 该日 Credit（null=该日无生效价目/折扣；字段缺省=旧后端）；本插件仍按行级 credit 计量 */
+  daily?: Array<{ date: string; req_tokens: number; rsp_tokens: number; total_tokens: number; credit?: number | null }>
 }
 
 export interface CreditHistoryEntry {

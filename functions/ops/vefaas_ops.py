@@ -31,10 +31,12 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
                data:[{ts,req_tokens,rsp_tokens,cached_tokens,request_count,complete}]}
                (整点桶, 默认今日 00:00(UTC+8)->当前小时逐桶补零; hours=N 为近 N 小时滚动)
   by-model    {object:"list", window, data:[{model,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share,credit,
-               daily:[{date,req_tokens,rsp_tokens,cached_tokens,total_tokens}]}]}
+               daily:[{date,req_tokens,rsp_tokens,cached_tokens,total_tokens,credit}]}]}
                (credit = 服务端按日分段算好的窗口 Credit 用量 (目录价×厂商折扣×分类token),
                无目录价/无折扣/厂商归属未知为 null;
-               daily 逐日明细保留旧面板兼容: 旧面板据此×目录系数自算, 新面板不再使用)
+               daily 逐日明细保留旧面板兼容: 旧面板据此×目录系数自算;
+               daily[].credit = 该日 Credit 分项, 面板趋势图叠加每日 Credit 折线用;
+               该日无生效价目/折扣时为 null, 模型整体无价目时字段缺省 (旧后端形状, 供面板系数回退))
   by-provider {object:"list", window, data:[{provider,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share}]}
   performance {object:"list", hours, data:[{model,ttft_avg_ms,samples_min}]}
   token 口径: req_tokens 为输入总量 (OpenAI 规范, 含缓存命中), 面板拆分为
@@ -523,18 +525,21 @@ def _discount_on(discounts, provider, cat_model, date_str):
 def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
     """窗口 Credit 分项: 逐日 Σ (未命中×input + 命中×cached + 输出×output) × 折扣 ÷ 百万,
     目录价与折扣各自按当日生效值分段求和。providers 为 VMP 模型 label -> provider。
-    返回 {"total", "input", "cached", "output"} (单位 Credit);
-    目录外模型 / 无折扣条目 / 无 provider 归属返回 None (面板 --)"""
+    返回 {"total", "input", "cached", "output", "daily":[{date, credit, input, cached, output}]}
+    (单位 Credit); daily 与入参 daily_rows 等长, 某天无生效目录价/折扣时该天 credit=None
+    (面板据此断线而非按旧系数回退)。目录外模型 / 全窗口无折扣条目 / 无 provider 归属
+    返回 None (面板 --)"""
     cat_model = _catalog_model_for(model_label, catalog)
     provider = providers.get(model_label)
     if not cat_model or not provider:
         return None
-    agg = {"total": 0.0, "input": 0.0, "cached": 0.0, "output": 0.0}
+    agg = {"total": 0.0, "input": 0.0, "cached": 0.0, "output": 0.0, "daily": []}
     has = False
     for row in daily_rows:
         price = _catalog_price_on(catalog, cat_model, row["date"])
         factor = _discount_on(discounts, provider, cat_model, row["date"])
         if price is None or factor is None:
+            agg["daily"].append({"date": row["date"], "credit": None})
             continue
         has = True
         i = max(row["req_tokens"] - row["cached_tokens"], 0) * price[0] * factor / 1e6
@@ -544,6 +549,8 @@ def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
         agg["cached"] += c
         agg["output"] += o
         agg["total"] += i + c + o
+        agg["daily"].append({"date": row["date"], "credit": i + c + o,
+                             "input": i, "cached": c, "output": o})
     return agg if has else None
 
 
@@ -1018,6 +1025,12 @@ def endpoint_by_model(consumer, params, auth):
         r["credit"] = bd["total"] if bd else None
         r["credit_breakdown"] = {"input": bd["input"], "cached": bd["cached"],
                                  "output": bd["output"]} if bd else None
+        # 逐日 Credit 随 daily 行一起下发 (面板趋势图叠加每日 Credit 折线用);
+        # bd 为 None (目录外/无折扣) 时不加字段, 保持旧后端响应形状供面板走系数回退
+        if bd:
+            by_date = {d["date"]: d["credit"] for d in bd["daily"]}
+            for row in daily:
+                row["credit"] = by_date.get(row["date"])
     return _maybe_mock_flag({
         "object": "list",
         "window": window,

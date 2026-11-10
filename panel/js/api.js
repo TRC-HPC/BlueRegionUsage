@@ -95,7 +95,8 @@
   function byModel(cfg, window_) { return get(cfg, '/v1/usage/by-model', { window: window_ }); }
   // by-model 行契约: credit=服务端按日生效折后价计量的窗口总量 (null=目录外/价目或折扣缺失),
   // credit_breakdown={input, cached, output} 三类分项 Credit (credit 为 null 时同为 null);
-  // daily 明细保留供旧面板按日分段及降级口径使用
+  // daily[{date,...,credit}] 逐日明细: credit=该日 Credit (null=该日无生效价目/折扣;
+  // 字段缺省=旧后端), 面板趋势图 Daily Credit 折线与旧面板按日系数自算共用
   function byProvider(cfg, window_) { return get(cfg, '/v1/usage/by-provider', { window: window_ }); }
   function performance(cfg, hours, groupBy) {
     return get(cfg, '/v1/usage/performance', { hours: hours, group_by: groupBy || 'model' });

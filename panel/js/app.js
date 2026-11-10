@@ -4,7 +4,7 @@
  * token 口径：req_tokens 含缓存命中（OpenAI 规范），展示拆分为
  *   输入（缓存未命中）= req_tokens - cached_tokens、输入（缓存命中）、输出
  * Credit 口径：服务端计量 —— by-model 行级 credit 直读（折后单价×分类 token，
- *   按日生效价分段求和，价目/折扣不出服务端）；
+ *   按日生效价分段求和，价目/折扣不出服务端），daily[].credit 提供逐日量供趋势图折线；
  *   行无 credit（旧后端）时回退逐日分段：每日总 Tokens × 当日生效系数 ÷ 百万，
  *   系数版本历史来自 /v1/models 的 credit_history（[from, 下一条 from) 区间生效）；
  *   再无历史（旧目录）时回退 总量 × 当前系数；均无返回 null（展示 --）
@@ -63,7 +63,7 @@
     inFlight: false,
     tableRows: [],          // 明细表当前数据
     tableSort: { key: 'total_tokens', dir: -1 },
-    cache: { trend: null, hourly: null, model: null, provider: null, byModelMonth: null } // 主题切换重建图表用
+    cache: { trend: null, trendPeriod: null, hourly: null, model: null, provider: null, byModelMonth: null } // 主题切换重建图表用
   };
 
   // ---------- 本地缓存（window.BRU.cache）----------
@@ -227,6 +227,39 @@
       if (v !== null) { has = true; sum += v; }
     });
     return has ? sum : null;
+  }
+
+  /**
+   * 本月 by-model 逐日 Credit 聚合：date -> Credit 合计（趋势图 Credit 折线数据源）。
+   * 1) 新后端：daily[].credit 为服务端按当日生效价目/折扣算好的值，直接累加；
+   * 2) daily[].credit === null：服务端明确该日无价目/折扣，断线且不回退旧系数；
+   * 3) 行有窗口 credit 但逐日字段缺失（旧缓存）：按当日 tokens 占比分摊，保证每日合计 = 窗口 credit；
+   * 4) 旧后端（行无 credit）：当日总 Tokens × 当日生效系数 ÷ 百万（与 modelCreditUsage 回退一致）。
+   */
+  function buildDailyCreditMap(list) {
+    var byDate = {};
+    (list || []).forEach(function (r) {
+      var days = r.daily || [];
+      if (!days.length) return;
+      var dayTotal = 0;
+      days.forEach(function (d) { dayTotal += (d.total_tokens || 0); });
+      var hasServerDaily = days.some(function (d) { return typeof d.credit === 'number'; });
+      days.forEach(function (d) {
+        var v = null;
+        if (typeof d.credit === 'number') {
+          v = d.credit;
+        } else if (d.credit === null) {
+          v = null;
+        } else if (typeof r.credit === 'number' && !hasServerDaily) {
+          v = dayTotal > 0 ? r.credit * (d.total_tokens || 0) / dayTotal : null;
+        } else if (!hasServerDaily) {
+          var c = creditOn(r.model, d.date);
+          v = c !== null ? (d.total_tokens || 0) * c / 1e6 : null;
+        }
+        if (v !== null) byDate[d.date] = (byDate[d.date] || 0) + v;
+      });
+    });
+    return byDate;
   }
 
   /** 归一化限额配置：空/非法/负数 -> null（未配置） */
@@ -648,6 +681,8 @@
         var monthSnap2 = CACHE.readUsage(state.cfg.gatewayBaseUrl, 'month', 'byModel');
         if (monthSnap2) state.cache.byModelMonth = monthSnap2.data.data || [];
       }
+      // 本月逐日 Credit 晚于趋势图数据到达：补渲染一次，让 Credit 折线接上
+      rerenderTrendWithCredit();
       renderQuotaBar(state.cache.byModelMonth);
 
       // --- 失败 Header 提示 ---
@@ -700,6 +735,7 @@
    */
   function renderCurrentPeriodFromCache() {
     var any = false;
+    var trendFromCache = false;
     // KPI（summary 快照，含环比）
     if (renderSummaryFromCache()) any = true;
     // 趋势图（daily 快照）
@@ -707,6 +743,7 @@
     if (trendSnap) {
       state.cache.trend = trendSnap.data.data || [];
       renderTrendChart(state.cache.trend);
+      trendFromCache = true;
       any = true;
     }
     // 分时图（hourly 仅今日周期）
@@ -741,6 +778,8 @@
     if (monthSnap) {
       state.cache.byModelMonth = monthSnap.data.data || [];
       renderQuotaBar(state.cache.byModelMonth);
+      // 趋势图可能已先用 daily 快照渲染，本月逐日 Credit 到达后补一次折线
+      if (trendFromCache) renderTrendChart(state.cache.trend);
       any = true;
     }
     return any;
@@ -767,6 +806,8 @@
         state.cache.trend = snap.data.data || [];
         renderTrendChart(state.cache.trend);
       } else {
+        // 无当前周期快照：清空趋势缓存，避免后续 Credit 补渲染把上一周期数据画回来
+        state.cache.trend = null;
         setCardState($('card-trend'), 'error', dailyResult.reason && dailyResult.reason.message);
       }
     }
@@ -793,7 +834,8 @@
   function fmt() {
     return {
       abbrev: function (v) { return F.abbrev(v, state.cfg.numberStyle); },
-      fullNumber: F.fullNumber, shortDate: F.shortDate, hourLabel: F.hourLabel, hitRate: F.hitRate
+      fullNumber: F.fullNumber, shortDate: F.shortDate, hourLabel: F.hourLabel,
+      hitRate: F.hitRate, credit: F.credit
     };
   }
 
@@ -801,7 +843,18 @@
     var card = $('card-trend');
     if (!rows.length) { setCardState(card, 'empty'); return; }
     setCardState(card, 'ready');
-    CH.setOption('trend', $('chart-trend'), CH.trendOption(rows, fmt()));
+    state.cache.trendPeriod = state.period;
+    // Credit 折线仅覆盖当前自然月（1 日至今）：数据来自已拉取的本月 by-model，
+    // 趋势窗口超出本月的日期在 Credit 数组中为 null，图中保持断点
+    var creditByDate = buildDailyCreditMap(state.cache.byModelMonth);
+    CH.setOption('trend', $('chart-trend'), CH.trendOption(rows, fmt(), creditByDate));
+  }
+
+  /** 本月逐日 Credit / 目录系数晚到后补画趋势图；只补当前周期，避免把上一周期缓存画回来 */
+  function rerenderTrendWithCredit() {
+    if (state.cache.trend && state.cache.trendPeriod === state.period) {
+      renderTrendChart(state.cache.trend);
+    }
   }
 
   function renderHourlyChart(rows) {
@@ -1122,8 +1175,9 @@
         badge.title = '已连接网关，鉴权通过\n消费者：' + (r.consumer || '-') +
           '\n可用模型 ' + r.models.length + ' 个：' + r.modelIds.join('、');
         renderModelCatalog(r.models);
-        // 目录载入后 Credit 系数才可用，补渲染用量卡与月进度条（消除与 by-model 的竞态）
+        // 目录载入后 Credit 系数才可用，补渲染用量卡/趋势 Credit 折线/月进度条（消除与 by-model 的竞态）
         if (state.cache.model) renderCreditKpi(state.cache.model);
+        rerenderTrendWithCredit();
         if (state.cache.byModelMonth) renderQuotaBar(state.cache.byModelMonth);
       } else if (r.ok && r.restricted) {
         // Key 有效但被限制（如超量临时封禁）：consumer/目录回退缓存，用量接口照常尝试
@@ -1145,6 +1199,7 @@
           '\n模型目录' + (cached ? '来自缓存（同步于 ' + F.dateTime(state.catalogSyncedAt) + '）' : '暂无缓存可用') +
           '\n用量数据若拉取失败将展示最近缓存';
         if (state.cache.model) renderCreditKpi(state.cache.model);
+        rerenderTrendWithCredit();
         if (state.cache.byModelMonth) renderQuotaBar(state.cache.byModelMonth);
       } else {
         badge.className = 'conn-badge conn-fail';
