@@ -95,6 +95,8 @@
   // 旧后端无此端点 (404) 时面板静默回退本月 by-model, 不视为加载失败
   function dailyCredit(cfg, days) { return get(cfg, '/v1/usage/daily-credit', { days: days }); }
   function hourly(cfg) { return get(cfg, '/v1/usage/hourly'); }
+  // hourly-credit: 与 hourly 同 ts 序列的逐时 Credit; 旧后端 404 时面板不显示 Credit 线
+  function hourlyCredit(cfg) { return get(cfg, '/v1/usage/hourly-credit'); }
   function byModel(cfg, window_) { return get(cfg, '/v1/usage/by-model', { window: window_ }); }
   // by-model 行契约: credit=服务端按日生效折后价计量的窗口总量 (null=目录外/价目或折扣缺失),
   // credit_breakdown={input, cached, output} 三类分项 Credit (credit 为 null 时同为 null);
@@ -158,6 +160,7 @@
     daily: daily,
     dailyCredit: dailyCredit,
     hourly: hourly,
+    hourlyCredit: hourlyCredit,
     byModel: byModel,
     byProvider: byProvider,
     performance: performance,

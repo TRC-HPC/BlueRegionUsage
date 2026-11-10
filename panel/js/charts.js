@@ -39,7 +39,12 @@
       chart.__rendered = true;
       chart.setOption(option);
     } else {
-      chart.setOption(Object.assign({ animation: false }, option), { lazyUpdate: true });
+      // replaceMerge: 数据降级时（如旧后端无 daily/hourly-credit）新 option 少一条 Credit
+      // series/副轴/图例项，默认 merge 会把旧组件留在图上，必须按组件类型整体替换
+      chart.setOption(Object.assign({ animation: false }, option), {
+        lazyUpdate: true,
+        replaceMerge: ['series', 'yAxis', 'legend']
+      });
     }
   }
 
@@ -186,7 +191,8 @@
         }
       }),
       legend: legend,
-      grid: { left: 8, right: hasCredit ? 20 : 16, top: 40, bottom: 28, containLabel: true },
+      // 第三副轴偏移 42px，右侧需额外留白容纳 Credit 刻度（小数为两位，窄卡片易被裁）
+      grid: { left: 8, right: hasCredit ? 68 : 16, top: 40, bottom: 28, containLabel: true },
       // hideOverlap: 标签密集 (月视图 31 天/分时 24 小时) 时自动抽稀, 避免 axisLabel 互相重叠
       xAxis: { type: 'category', data: labels, axisTick: { alignWithLabel: true }, axisLabel: { hideOverlap: true } },
       yAxis: yAxis,
@@ -218,8 +224,8 @@
     return stackOption(items, fmt, { credit: credit });
   }
 
-  /** 今日分时：整点小时桶，当前未完结小时降透明度 */
-  function hourlyOption(rows, fmt) {
+  /** 今日分时：整点小时桶，当前未完结小时降透明度；creditByTs（ts -> Credit）非空时叠加逐时 Credit */
+  function hourlyOption(rows, fmt, creditByTs) {
     var items = rows.map(function (r) {
       var cached = r.cached_tokens || 0;
       return {
@@ -232,7 +238,10 @@
         complete: r.complete
       };
     });
-    return stackOption(items, fmt);
+    var credit = rows.map(function (r) {
+      return creditByTs ? creditByTs[r.ts] : null;
+    });
+    return stackOption(items, fmt, { credit: credit });
   }
 
   /** 模型分布：横向条形图，Top 10，其余合并"其他"；按 total_tokens 降序 */

@@ -136,7 +136,7 @@ fetchAll(cfg)
 
 > 完整设计（契约、降级、边界、验收）见 [daily-credit-trend.md](daily-credit-trend.md)；本节仅保留与限额/pacing 卡相关的摘要。
 
-- **展示**：并入「每日用量趋势」图，在 tokens 堆叠柱 + 请求数折线之外增加一条 Credit 折线，使用右侧第三个独立副轴（品红，与请求数金色区分），tooltip 按 `F.credit` 显示两位小数；图例可滚动，窄屏不挤压绘图区。
+- **展示**：并入「每日用量趋势」图，在 tokens 堆叠柱 + 请求数折线之外增加一条 Credit 折线，使用右侧第三个独立副轴（品红，与请求数金色区分），tooltip 按 `F.credit` 显示两位小数；图例可滚动，窄屏不挤压绘图区。今日分时图同样叠加逐时 Credit 折线（`/v1/usage/hourly-credit`），规则一致。
 - **口径**：与趋势横轴**同日期范围**（今日 14 天 / 本周 / 本月，含跨月日期）。主路径请求 `/v1/usage/daily-credit?days=N`；旧后端无此端点时回退已拉取的 `byModelMonth`（本月 1 日至今），逐模型 `daily[].credit` 按日期累加。无价目/无数据的日期为 `null`，折线断点而非补 0。
 - **降级**：
   1. `daily-credit` 成功 → 按 `date -> credit` 直接画线（服务端按 model+provider 当日价目/折扣计量）；

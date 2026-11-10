@@ -64,7 +64,7 @@
     inFlight: false,
     tableRows: [],          // 明细表当前数据
     tableSort: { key: 'total_tokens', dir: -1 },
-    cache: { trend: null, trendPeriod: null, creditTrend: null, creditTrendPeriod: null, hourly: null, model: null, provider: null, byModelMonth: null } // 主题切换重建图表用
+    cache: { trend: null, trendPeriod: null, creditTrend: null, creditTrendPeriod: null, hourly: null, hourlyCredit: null, model: null, provider: null, byModelMonth: null } // 主题切换重建图表用
   };
 
   // ---------- 本地缓存（window.BRU.cache）----------
@@ -517,7 +517,10 @@
       // 与 daily 同日期范围的逐日 Credit（含跨月日期）；旧后端无此端点时静默回退
       dailyCredit: API.dailyCredit(cfg, trendDays)
     };
-    if (state.period === 'today') jobs.hourly = API.hourly(cfg);
+    if (state.period === 'today') {
+      jobs.hourly = API.hourly(cfg);
+      jobs.hourlyCredit = API.hourlyCredit(cfg);
+    }
     if (state.period !== 'month') jobs.byModelMonth = API.byModel(cfg, 'month');
     var names = Object.keys(jobs);
     return allSettled(names.map(function (n) { return jobs[n]; })).then(function (r) {
@@ -573,7 +576,7 @@
       state.inFlight = false;
 
       // 任一接口 401 → 整页退回引导
-      var results = [res.summary, res.daily, res.dailyCredit, res.byModel, res.byProvider, res.perf, res.hourly, res.byModelMonth].filter(Boolean);
+      var results = [res.summary, res.daily, res.dailyCredit, res.byModel, res.byProvider, res.perf, res.hourly, res.hourlyCredit, res.byModelMonth].filter(Boolean);
       var unauthorized = results.some(function (r) {
         return r.status === 'rejected' && r.reason && r.reason.code === 'unauthorized';
       });
@@ -637,8 +640,18 @@
       // --- 每日趋势 ---
       handleTrend(res.daily);
 
-      // --- 今日分时 ---
-      if (isToday) handleHourly(res.hourly);
+      // --- 今日分时（含逐时 Credit；旧后端 404 时仅少一条线，不影响分时图） ---
+      if (isToday) {
+        if (res.hourlyCredit && res.hourlyCredit.status === 'fulfilled') {
+          state.cache.hourlyCredit = res.hourlyCredit.value.data || [];
+          CACHE.saveUsage(state.cfg.gatewayBaseUrl, 'today', 'hourlyCredit', res.hourlyCredit.value);
+        } else {
+          state.cache.hourlyCredit = null;
+          var hourlyCreditSnap = CACHE.readUsage(state.cfg.gatewayBaseUrl, 'today', 'hourlyCredit');
+          if (hourlyCreditSnap) state.cache.hourlyCredit = hourlyCreditSnap.data.data || [];
+        }
+        handleHourly(res.hourly);
+      }
 
       // --- 模型分布 / 明细表（共用 by-model） ---
       if (res.byModel.status === 'fulfilled') {
@@ -777,6 +790,8 @@
     }
     // 分时图（hourly 仅今日周期）
     if (state.period === 'today') {
+      var hourlyCreditSnap = CACHE.readUsage(state.cfg.gatewayBaseUrl, 'today', 'hourlyCredit');
+      state.cache.hourlyCredit = hourlyCreditSnap ? (hourlyCreditSnap.data.data || []) : null;
       var hourlySnap = CACHE.readUsage(state.cfg.gatewayBaseUrl, 'today', 'hourly');
       if (hourlySnap) {
         state.cache.hourly = hourlySnap.data.data || [];
@@ -900,7 +915,22 @@
     var card = $('card-hourly');
     if (!rows.length) { setCardState(card, 'empty'); return; }
     setCardState(card, 'ready');
-    CH.setOption('hourly', $('chart-hourly'), CH.hourlyOption(rows, fmt()));
+    var creditByTs = null, hasCredit = false;
+    if (state.cache.hourlyCredit) {
+      creditByTs = {};
+      state.cache.hourlyCredit.forEach(function (d) {
+        if (d && typeof d.credit === 'number') {
+          creditByTs[d.ts] = d.credit;
+          hasCredit = true;
+        }
+      });
+    }
+    var sub = $('hourly-sub');
+    if (sub) {
+      sub.textContent = hasCredit ? 'Credit 逐时' : '';
+      if (hasCredit) show(sub); else hide(sub);
+    }
+    CH.setOption('hourly', $('chart-hourly'), CH.hourlyOption(rows, fmt(), creditByTs));
   }
 
   function renderModelChart(list) {

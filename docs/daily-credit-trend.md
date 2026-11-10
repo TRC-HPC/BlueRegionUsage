@@ -6,8 +6,8 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 
 本次目标：
 
-1. 在现有「每日用量趋势」图上叠加一条每日 Credit 折线，不新增图表卡片、不混用 Tokens 与 Credit 的坐标轴；
-2. **Credit 折线的日期范围与趋势横轴完全一致**（今日默认 14 天、本周周一至今、本月 1 日至今），包含跨月日期；
+1. 在现有「每日用量趋势」和「今日分时」图上叠加 Credit 折线，不新增图表卡片、不混用 Tokens 与 Credit 的坐标轴；
+2. **Credit 折线的范围与对应横轴完全一致**：每日趋势为今日默认 14 天 / 本周 / 本月（含跨月日期），今日分时为同一组小时桶；
 3. 不改变现有 Credit KPI、模型明细表、CSV 导出、月度 pacing 卡片的口径与展示。
 
 ## 2. 取数链路
@@ -16,6 +16,7 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 - `/v1/usage/by-model?window=month` 的 `daily[].credit` 提供本月 1 日至今的逐日 Credit；面板为月度 pacing 本来就会拉取该数据，但它**不覆盖上月日期**。
 - 为覆盖趋势窗口中的上月日期，新增 `/v1/usage/daily-credit?days=N`：与 `daily` 同日期范围，服务端按 `model + provider` 分组逐日计量 Credit。
 - 面板在 `fetchAll` 中并行请求 `daily` 与 `daily-credit`，两者使用同一个 N；`daily-credit` 失败或旧后端无此端点时，回退 `by-model` 的本月逐日 Credit。
+- `/v1/usage/hourly` 提供今日分时的整点桶；新增 `/v1/usage/hourly-credit?hours=N` 提供**同一组 ts** 的逐时 Credit，仅今日分页请求。
 
 ## 3. 后端契约
 
@@ -53,6 +54,27 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 - **字段缺省**：模型整体无价目/折扣（旧后端形状），面板据此走系数回退。
 
 该字段是纯增量，旧面板、opencode 插件忽略即可；`daily-credit` 不可用时面板用它拼出本月 1 日至今的折线。
+
+### 3.3 `GET /v1/usage/hourly-credit?hours=1..72`
+
+与 `/v1/usage/hourly` **同 ts 序列**的逐时 Credit：
+
+```json
+{
+  "object": "list",
+  "hours": 24,
+  "timezone": "Asia/Shanghai",
+  "data": [
+    {"ts": 1762704000, "credit": 0.35},
+    {"ts": 1762707600, "credit": 0.42}
+  ]
+}
+```
+
+- 默认桶序列与 `hourly` 一致：今日 00:00（UTC+8）→ 当前小时；显式 `hours=N` 为近 N 小时滚动。
+- 历史整点桶用 `[1h]@桶末整点`，当前未完结小时用 `[已过分钟]@now`；逐桶按 `model+provider` 分组，以该小时所在本地日的生效目录价 × 厂商折扣计量。
+- 空桶（无任何流量）返回 `credit=0.0`，与分时 token 0 对齐；有流量但没有任何可计价分组时返回 `credit=null`（面板断线）。
+- 查询数 = 桶数 × 3；结果走函数 TTL 缓存。
 
 ## 4. 前端实现
 
@@ -98,29 +120,37 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 - `state.cache.trendPeriod` / `creditTrendPeriod` 记录所属分页，补画只针对当前分页，避免把上一周期缓存画回。
 - `daily` 失败且无当前周期缓存时清空 `state.cache.trend`，防止后续补画把旧周期数据重新显示。
 
+### 4.5 今日分时 Credit
+
+- `fetchAll` 在今日分页额外并行请求 `hourly-credit`；它与 `hourly` 使用同一套默认桶序列。
+- `renderHourlyChart` 把 `ts -> credit` 映射传给 `hourlyOption`，复用 `stackOption` 的第三副轴 + 品红折线；图例出现 `Credit`。
+- 有有效 Credit 时卡片副标显示「Credit 逐时」；旧后端 404 或没有可计价数据时不显示副标与 Credit 线，分时图保持原样。
+- 空桶返回 `0`，折线在无流量小时贴 0；有流量但无可计价分组的小时为 `null`，折线断点。
+
 ## 5. 边界与不改变的行为
 
-- `daily-credit` 每次加载新增一个请求、`N × 3` 次 VMP 查询；结果走函数 TTL 缓存（默认 60s）。
-- 旧后端无 `daily-credit` 端点（404）：面板静默回退本月 `by-model`，折线从 1 号开始；若 `/v1/models` 也无系数，则不显示 Credit 副轴与折线，其它图表正常。
+- `daily-credit` 每次加载新增一个请求、`N × 3` 次 VMP 查询；`hourly-credit` 仅在今日分页请求、桶数 × 3 次查询；结果均走函数 TTL 缓存（默认 60s）。
+- 旧后端无 `daily-credit` / `hourly-credit` 端点（404）：面板静默降级（日趋势回退本月 `by-model`，分时只少一条 Credit 线），不提示加载失败；若 `/v1/models` 也无系数，则不显示 Credit 副轴与折线，其它图表正常。
 - 保留 `by-model.daily[].credit` 作为回退路径的逐日数据源；不修改价格/折扣数据，不改变「价目/折扣不出服务端」的约束。
-- 不影响：Credit KPI 与限额提示、月度 pacing 卡片、模型分布、供应商分布、今日分时、模型明细表、CSV 导出、模型目录卡。
+- 不影响：Credit KPI 与限额提示、月度 pacing 卡片、模型分布、供应商分布、分时图原有 tokens/请求数序列与布局、模型明细表、CSV 导出、模型目录卡。
 - VMP 保留期不足 31 天时，早期日期按 `daily` 端点同样的方式返回空/0，Credit 对应日期为 `null`。
 
 ## 6. 验收清单
 
 1. 后端口径：`daily-credit` 与 `daily` 的日期序列完全一致；本月日期的 Credit 与 `by-model.daily[].credit` 求和一致；跨月日期有值。
 2. 面板（新后端）：今日 14 天（含上月日期）、本周跨月、本月三种视图下，Credit 折线与横轴同范围；tooltip 显示两位小数；深/浅色主题、窄屏均可用。
-3. 面板（旧后端/404）：不出现“部分数据加载失败”提示；折线回退到本月 1 日至今；无系数时不出现 Credit 副轴。
-4. 回归：Credit KPI、限额提示、月度 pacing、模型/供应商/分时图、明细表排序、CSV 导出、主题切换无变化。
+3. 今日分时：`hourly-credit` 与 `hourly` 的 ts 序列一致；空桶 Credit=0、无可计价分组断点；tooltip 两位小数；旧后端 404 时不显示 Credit 线且无错误提示。
+4. 面板（旧后端/404）：不出现“部分数据加载失败”提示；日趋势折线回退到本月 1 日至今；无系数时不出现 Credit 副轴。
+5. 回归：Credit KPI、限额提示、月度 pacing、模型/供应商/分时图、明细表排序、CSV 导出、主题切换无变化。
 
 ## 7. 文件改动
 
 | 文件 | 改动 |
 |------|------|
-| `functions/ops/vefaas_ops.py` | 新增 `daily-credit` 端点与 `vmp_daily_credit`；`by-model.daily[]` 写入 `credit`（回退路径） |
-| `panel/js/api.js` | 新增 `dailyCredit(cfg, days)` |
-| `panel/js/app.js` | `fetchAll` 并行取 `daily-credit`；`creditTrend` 选源与缓存；`buildDailyCreditMap` 回退聚合；趋势图补渲染 |
-| `panel/js/charts.js` | `stackOption`/`trendOption` 支持 Credit 副轴与折线、tooltip 格式化 |
-| `panel/index.html` / `panel/css/style.css` | 卡片副标题动态显示 Credit 范围 |
+| `functions/ops/vefaas_ops.py` | 新增 `daily-credit` / `hourly-credit` 端点与 `vmp_daily_credit` / `vmp_hourly_credit`；`by-model.daily[]` 写入 `credit`（回退路径） |
+| `panel/js/api.js` | 新增 `dailyCredit(cfg, days)` / `hourlyCredit(cfg)` |
+| `panel/js/app.js` | `fetchAll` 并行取 `daily-credit`（今日再加 `hourly-credit`）；`creditTrend`/`hourlyCredit` 选源与缓存；`buildDailyCreditMap` 回退聚合；趋势/分时图补渲染 |
+| `panel/js/charts.js` | `stackOption`/`trendOption`/`hourlyOption` 支持 Credit 副轴与折线、tooltip 格式化 |
+| `panel/index.html` / `panel/css/style.css` | 趋势/分时卡片副标动态显示 Credit 范围 |
 | `opencode-plugin/src/shared.ts` | `by-model` 逐日 `credit` 类型同步 |
 | `README.md` / `docs/credit-quota-design.md` | 功能与口径说明 |
