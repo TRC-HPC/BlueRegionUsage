@@ -137,13 +137,14 @@ fetchAll(cfg)
 > 完整设计（契约、降级、边界、验收）见 [daily-credit-trend.md](daily-credit-trend.md)；本节仅保留与限额/pacing 卡相关的摘要。
 
 - **展示**：并入「每日用量趋势」图，在 tokens 堆叠柱 + 请求数折线之外增加一条 Credit 折线，使用右侧第三个独立副轴（品红，与请求数金色区分），tooltip 按 `F.credit` 显示两位小数；图例可滚动，窄屏不挤压绘图区。
-- **口径**：仅覆盖**当前自然月 1 日至今**。数据源为已拉取的 `byModelMonth`（`period=month` 时复用 `byModel`），逐模型 `daily[].credit` 按日期累加；趋势窗口超出本月的日期为 `null`，折线在这些日期断点而非补 0。
+- **口径**：与趋势横轴**同日期范围**（今日 14 天 / 本周 / 本月，含跨月日期）。主路径请求 `/v1/usage/daily-credit?days=N`；旧后端无此端点时回退已拉取的 `byModelMonth`（本月 1 日至今），逐模型 `daily[].credit` 按日期累加。无价目/无数据的日期为 `null`，折线断点而非补 0。
 - **降级**：
-  1. `daily[].credit` 为数字 → 直接累加（新后端，按当日生效价目/折扣）；
-  2. 为 `null` → 服务端明确该日无价目/折扣，断线且不回退旧系数；
-  3. 字段缺省但行级 `credit` 为数字（旧缓存）→ 按当日 tokens 占比分摊窗口总量，保证每日合计与 KPI 一致；
-  4. 行级 `credit` 也缺省（旧后端）→ 当日总 Tokens × 当日生效系数 ÷ 百万（与 `modelCreditUsage` 回退同口径）。
-- **取数**：`byModelMonth` 在今日/本周分页本就为月进度条拉取，本功能不新增任何请求；`loadAll` 中月数据晚于 `daily` 到达，故设置 `state.cache.trendPeriod` 并在月数据/目录系数到达后仅补渲染当前周期，避免把上一周期缓存画回。
+  1. `daily-credit` 成功 → 按 `date -> credit` 直接画线（服务端按 model+provider 当日价目/折扣计量）；
+  2. 端点 404/失败 → 回退本月 `byModelMonth` 的 `daily[].credit`；
+  3. `daily[].credit` 为 `null` → 服务端明确该日无价目/折扣，断线且不回退旧系数；
+  4. 字段缺省但行级 `credit` 为数字（旧缓存）→ 按当日 tokens 占比分摊窗口总量，保证每日合计与 KPI 一致；
+  5. 行级 `credit` 也缺省（旧后端）→ 当日总 Tokens × 当日生效系数 ÷ 百万（与 `modelCreditUsage` 回退同口径）。
+- **取数**：`daily-credit` 与 `daily` 并行、同 N；回退路径下 `byModelMonth` 在今日/本周分页本就为月进度条拉取。`loadAll` 中回退数据晚于 `daily` 到达，故设置 `state.cache.trendPeriod` 并在月数据/目录系数到达后仅补渲染当前周期，避免把上一周期缓存画回。
 
 ## 5. 文件改动清单
 

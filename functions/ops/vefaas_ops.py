@@ -27,6 +27,11 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
                as_of, data_freshness_sec}
   daily       {object:"list", timezone, retention_days,
                data:[{date,req_tokens,rsp_tokens,cached_tokens,cache_hit_rate,request_count,complete}]}
+  daily-credit {object:"list", timezone, retention_days,
+               data:[{date, credit}]}
+               (近 N 个本地日逐日 Credit, 日期范围与 daily 完全一致; 按 model+provider
+                当日生效目录价×厂商折扣计量, 无任何可计价分组的当天为 null;
+                面板每日趋势图 Credit 折线用, 旧后端无此端点时面板回退本月 by-model)
   hourly      {object:"list", hours, timezone,
                data:[{ts,req_tokens,rsp_tokens,cached_tokens,request_count,complete}]}
                (整点桶, 默认今日 00:00(UTC+8)->当前小时逐桶补零; hours=N 为近 N 小时滚动)
@@ -70,6 +75,7 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
 接口:
   GET /v1/usage/summary?window=today|week|month      (period 参数同义, 默认 today; 均为 UTC+8 日历对齐)
   GET /v1/usage/daily?days=1..31                     (默认 7)
+  GET /v1/usage/daily-credit?days=1..31              (默认 7; 日期范围与 daily 一致)
   GET /v1/usage/hourly[?hours=1..72]                 (默认今日 00:00 -> 当前小时整点桶)
   GET /v1/usage/by-model?window=today|week|month     (默认 today; data 每行含 daily 逐日明细)
   GET /v1/usage/by-provider?window=today|week|month  (默认 today)
@@ -635,6 +641,73 @@ def vmp_daily(consumer, days, auth=None):
     return rows
 
 
+def _vector_pairs(result):
+    """instant vector -> [(model, provider, value)]; 缺 label 的序列跳过"""
+    out = []
+    for r in result:
+        labels = r.get("metric", {})
+        model = labels.get("model", "")
+        provider = labels.get("provider", "")
+        if model and provider:
+            out.append((model, provider, float(r["value"][1])))
+    return out
+
+
+def _daily_pair_one(consumer, day_start_ts, eval_ts, window, key, metric, auth):
+    """单日单指标按 model+provider 拆分 (日切口径同 vmp_daily)"""
+    q = f'sum by (model, provider) (sum_over_time({metric}{{consumer="{esc(consumer)}"}}[{window}]))'
+    return day_start_ts, key, _vector_pairs(vmp_instant(q, eval_ts, auth))
+
+
+def vmp_daily_credit(consumer, days, auth=None):
+    """近 N 个本地日 (UTC+8) 的逐日 Credit, 日期范围与 /v1/usage/daily 完全一致。
+    逐日按 model+provider 分组, 以当日生效目录价 × 厂商折扣计量; 某天没有任何
+    可计价分组时 credit=None (面板断线, 不补 0)。查询数 = 天 × 3, 与 by-model
+    的逐日明细同源, 但不需要额外查 request_count / provider 映射。
+    provider 取 VMP label (中文名, 即折扣表厂商键), 同一模型多 provider 时分别计量"""
+    today0 = today_start_ts()
+    day_starts = [today0 - i * 86400 for i in range(days - 1, -1, -1)]
+    metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens", "cached_tokens")]
+    cells = {}  # (day_start, key) -> [(model, provider, value)]
+    with ThreadPoolExecutor(max_workers=DAILY_QUERY_WORKERS) as pool:
+        futs = []
+        for ds in day_starts:
+            eval_ts, window = (None, today_span()) if ds == today0 else (ds + 86400, "1d")
+            for key, metric in metrics:
+                futs.append(pool.submit(_daily_pair_one, consumer, ds, eval_ts, window, key, metric, auth))
+        for f in futs:
+            ds, key, rows = f.result()
+            cells[(ds, key)] = rows
+
+    out = []
+    for ds in day_starts:
+        date = fmt_date(ds)
+        groups = {}
+        for key in ("req_tokens", "rsp_tokens", "cached_tokens"):
+            for model, provider, val in cells.get((ds, key), []):
+                groups.setdefault((model, provider), {})[key] = val
+        credit = 0.0
+        has = False
+        for (model, provider), vals in groups.items():
+            cat_model = _catalog_model_for(model, CATALOG)
+            if not cat_model:
+                continue
+            price = _catalog_price_on(CATALOG, cat_model, date)
+            factor = _discount_on(DISCOUNTS, provider, cat_model, date)
+            if price is None or factor is None:
+                continue
+            has = True
+            req = round(vals.get("req_tokens", 0.0))
+            cached = round(vals.get("cached_tokens", 0.0))
+            rsp = round(vals.get("rsp_tokens", 0.0))
+            i = max(req - cached, 0) * price[0] * factor / 1e6
+            c = cached * price[1] * factor / 1e6
+            o = rsp * price[2] * factor / 1e6
+            credit += i + c + o
+        out.append({"date": date, "credit": credit if has else None})
+    return out
+
+
 def vmp_breakdown(consumer, window, label, auth=None):
     """by-model / by-provider 拆分。provider label 直接是中文名, 无需映射
     cached_tokens: 输入中的缓存命中部分 (OpenAI 规范 req_tokens 含缓存命中),
@@ -1008,6 +1081,16 @@ def endpoint_daily(consumer, params, auth):
     })
 
 
+def endpoint_daily_credit(consumer, params, auth):
+    days = parse_int(params, "days", 7, 1, RETENTION_DAYS)
+    return _maybe_mock_flag({
+        "object": "list",
+        "timezone": TZ_NAME,
+        "retention_days": RETENTION_DAYS,
+        "data": vmp_daily_credit(consumer, days, auth),
+    })
+
+
 def endpoint_by_model(consumer, params, auth):
     window = get_window(params)
     window_span(window)  # 校验
@@ -1080,6 +1163,7 @@ def endpoint_hourly(consumer, params, auth):
 ROUTES = {
     "/v1/usage/summary": endpoint_summary,
     "/v1/usage/daily": endpoint_daily,
+    "/v1/usage/daily-credit": endpoint_daily_credit,
     "/v1/usage/hourly": endpoint_hourly,
     "/v1/usage/by-model": endpoint_by_model,
     "/v1/usage/by-provider": endpoint_by_provider,

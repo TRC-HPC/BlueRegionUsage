@@ -91,6 +91,9 @@
   // ---- 业务接口 ----
   function summary(cfg, window_) { return get(cfg, '/v1/usage/summary', { window: window_ || 'today' }); }
   function daily(cfg, days) { return get(cfg, '/v1/usage/daily', { days: days }); }
+  // daily-credit: 与 daily 同日期范围的逐日 Credit (服务端按 model+provider 当日价目计量);
+  // 旧后端无此端点 (404) 时面板静默回退本月 by-model, 不视为加载失败
+  function dailyCredit(cfg, days) { return get(cfg, '/v1/usage/daily-credit', { days: days }); }
   function hourly(cfg) { return get(cfg, '/v1/usage/hourly'); }
   function byModel(cfg, window_) { return get(cfg, '/v1/usage/by-model', { window: window_ }); }
   // by-model 行契约: credit=服务端按日生效折后价计量的窗口总量 (null=目录外/价目或折扣缺失),
@@ -153,6 +156,7 @@
     get: get,
     summary: summary,
     daily: daily,
+    dailyCredit: dailyCredit,
     hourly: hourly,
     byModel: byModel,
     byProvider: byProvider,
