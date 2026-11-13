@@ -56,6 +56,7 @@
     creditMap: {},          // 模型 id -> 当前生效 Credit 系数（旧后端回退计量用；null = 未提供）
     creditHistMap: {},      // 模型 id -> [{from, credit}] 系数版本历史（旧后端回退计量用）
     catalogSyncedAt: null,  // 模型目录最近一次成功同步时间（Date，来自缓存或本次请求）
+    catalogSort: 'credit-asc', // 可用模型目录排序三态（none / model-asc / model-desc / credit-asc / credit-desc）
     period: 'today',
     cooldownTimer: null,
     cooldownLeft: 0,
@@ -850,8 +851,172 @@
     state.creditHistMap = hist;
   }
 
-  /** 目录卡：紧凑网格（4 列，首行为表头），格内 = 模型名 + 当前生效 Credit 系数（两位小数），
-   *  按模型名称升序；系数色阶呈现贵贱（青绿=便宜 → 橙红=贵），悬停系数看生效历史；
+  // ---------- 目录排序（模型 / Credit 系数，各自三态：不排序 → 正序 → 倒序） ----------
+  // 两个维度互斥：同一时刻只有一个维度参与排序，另一个回到「不排序」；
+  // 同维度内正/倒序也互斥，一个按钮循环三态。取值：none / model-asc / model-desc / credit-asc / credit-desc
+  var CATALOG_SORT_STORE = 'blueregion-usage.catalog-sort.v1';
+  var CATALOG_SORT_STATES = ['none', 'model-asc', 'model-desc', 'credit-asc', 'credit-desc'];
+  // 旧版本（四按钮独立正/倒序）的存储值迁移，避免升级后丢失用户选择
+  var CATALOG_SORT_LEGACY = { 'name-asc': 'model-asc', 'name-desc': 'model-desc' };
+  var CATALOG_SORT_NAMES = { model: '模型', credit: 'Credit 系数' };
+  var CATALOG_SORT_LABELS = {
+    'none': '不排序（网关返回的原始顺序）',
+    'model-asc': '模型名称正序（A→Z）',
+    'model-desc': '模型名称倒序（Z→A）',
+    'credit-asc': 'Credit 系数正序（便宜在前）',
+    'credit-desc': 'Credit 系数倒序（贵在前）'
+  };
+
+  /** 读取上次选择的排序状态；localStorage 不可用或值非法时回落「Credit 系数正序」（便宜在前） */
+  function readCatalogSort() {
+    try {
+      var v = window.localStorage.getItem(CATALOG_SORT_STORE);
+      if (CATALOG_SORT_LEGACY[v]) v = CATALOG_SORT_LEGACY[v];
+      if (v && CATALOG_SORT_STATES.indexOf(v) >= 0) return v;
+    } catch (e) { /* localStorage 不可用：用默认值 */ }
+    return 'credit-asc';
+  }
+
+  /** 记住排序状态（失败静默：仅本次会话有效） */
+  function saveCatalogSort(v) {
+    try { window.localStorage.setItem(CATALOG_SORT_STORE, v); } catch (e) { /* ignore */ }
+  }
+
+  /** 解析排序状态为 { key, dir }（key: model/credit，dir: 1 正序 / -1 倒序；不排序时 key=null） */
+  function parseCatalogSort(v) {
+    if (v !== 'none' && CATALOG_SORT_STATES.indexOf(v) >= 0) {
+      return { key: v.slice(0, v.indexOf('-')), dir: v.slice(-3) === 'asc' ? 1 : -1 };
+    }
+    return { key: null, dir: 0 };
+  }
+
+  /** 三态循环：切到另一维度 → 该维度正序；同维度 正序 → 倒序 → 不排序 → 正序 */
+  function nextCatalogSort(key) {
+    var cur = parseCatalogSort(state.catalogSort);
+    if (cur.key !== key) return key + '-asc';
+    if (cur.dir === 1) return key + '-desc';
+    return 'none';
+  }
+
+  /** 模型名比较：大小写不敏感；同名不同大小写时按原串定序，保证结果稳定 */
+  function compareCatalogName(a, b) {
+    var ka = a.id.toLowerCase(), kb = b.id.toLowerCase();
+    return ka > kb ? 1 : ka < kb ? -1 : (a.id > b.id ? 1 : -1);
+  }
+
+  /** 模型当前生效 Credit 系数（无则 null） */
+  function catalogCredit(m) {
+    return (m && typeof m.credit === 'number') ? m.credit : null;
+  }
+
+  /** 按排序状态比较两个模型：同值/无系数时以模型名正序兜底，
+   *  系数缺失的模型恒排末尾（不随正/倒序翻转） */
+  function compareCatalog(a, b, sortState) {
+    var s = parseCatalogSort(sortState);
+    if (!s.key) return 0;
+    if (s.key === 'model') return compareCatalogName(a, b) * s.dir;
+    var va = catalogCredit(a), vb = catalogCredit(b);
+    if (va === null) return vb === null ? compareCatalogName(a, b) : 1;
+    if (vb === null) return -1;
+    return (va === vb) ? compareCatalogName(a, b) : (va - vb) * s.dir;
+  }
+
+  /** 同步两列表头（三态按钮）的箭头/高亮/title，以及网格悬停说明 */
+  function syncCatalogSortUI() {
+    var cur = parseCatalogSort(state.catalogSort);
+    Array.prototype.forEach.call(document.querySelectorAll('#catalog-list .catalog-list-head .cat-col'), function (b) {
+      var key = b.getAttribute('data-cat-sort');
+      var dir = (cur.key === key) ? cur.dir : 0;
+      var arrow = b.querySelector('.cat-sort-dir');
+      if (arrow) arrow.textContent = dir === 1 ? '↑' : dir === -1 ? '↓' : '↕';
+      b.classList.toggle('active', dir !== 0);
+      b.setAttribute('aria-pressed', dir !== 0 ? 'true' : 'false');
+      b.setAttribute('aria-label', CATALOG_SORT_NAMES[key] + '，当前' +
+        (dir === 1 ? '正序' : dir === -1 ? '倒序' : '未排序') + '，点击切换排序');
+      b.title = (dir === 1 ? '当前：正序，点击切为倒序' : dir === -1 ? '当前：倒序，点击切为不排序'
+        : '当前：不排序，点击切为正序') + '（按' + CATALOG_SORT_NAMES[key] + '排序）';
+    });
+    var grid = $('catalog-grid');
+    if (grid) {
+      grid.title = '当前排序：' + (CATALOG_SORT_LABELS[state.catalogSort] || CATALOG_SORT_LABELS['credit-asc']) +
+        '；系数颜色越暖表示越贵（青绿=便宜 → 橙红=贵），悬停系数查看生效历史';
+    }
+  }
+
+  // ---------- 可用模型栏：展开 / 收起到侧边 ----------
+  var CATALOG_RAIL_STORE = 'blueregion-usage.catalog-rail.v1';
+  // 与 CSS 断点一致：<1200px 侧栏改为通铺在内容上方，默认收起
+  var CATALOG_RAIL_NARROW = '(max-width: 1199px)';
+  var railResizeTimer = null;
+  var headerResizeObserver = null;
+
+  /** 页头是 sticky 的：把页头高度写进 CSS 变量 --panel-header-h，
+   *  侧栏 sticky 时停靠在页头下方（否则滚动后会被页头盖住） */
+  function watchHeaderHeight() {
+    var header = document.querySelector('.panel-header');
+    if (!header) return;
+    var apply = function () {
+      document.documentElement.style.setProperty('--panel-header-h', header.offsetHeight + 'px');
+    };
+    apply();
+    if (headerResizeObserver) headerResizeObserver.disconnect();
+    if (window.ResizeObserver) {
+      headerResizeObserver = new ResizeObserver(apply);
+      headerResizeObserver.observe(header);
+    } else {
+      window.addEventListener('resize', apply);
+    }
+  }
+
+  /** 读取侧栏展开状态；没存过时桌面默认展开、窄屏默认收起（窄屏侧栏会挤占主内容） */
+  function readRailCollapsed() {
+    try {
+      var v = window.localStorage.getItem(CATALOG_RAIL_STORE);
+      if (v === 'collapsed') return true;
+      if (v === 'open') return false;
+    } catch (e) { /* localStorage 不可用：用默认值 */ }
+    return window.matchMedia ? window.matchMedia(CATALOG_RAIL_NARROW).matches : false;
+  }
+
+  /** 应用侧栏展开/收起；persist=true 时记住选择（按钮文案、aria 与图表重排一并处理） */
+  function applyRailState(collapsed, persist) {
+    var rail = $('card-catalog');
+    if (!rail) return;
+    rail.classList.toggle('collapsed', collapsed);
+    // 内容居中补偿按侧栏实际占宽计算，收起时同步给 CSS 变量
+    var shell = document.querySelector('.panel-shell');
+    if (shell) shell.classList.toggle('rail-collapsed', collapsed);
+    var btn = $('catalog-toggle');
+    if (btn) {
+      btn.textContent = collapsed ? '»' : '«';
+      btn.title = collapsed ? '展开可用模型栏' : '收起到侧边';
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(CATALOG_RAIL_STORE, collapsed ? 'collapsed' : 'open');
+      } catch (e) { /* ignore */ }
+    }
+    // 主内容宽度变了：ResizeObserver 通常已触发重排，这里在宽度动画结束后再兜底一次
+    clearTimeout(railResizeTimer);
+    railResizeTimer = setTimeout(function () {
+      if (window.BRU && window.BRU.charts) window.BRU.charts.resizeAll();
+    }, 220);
+  }
+
+  function initCatalogRail() {
+    applyRailState(readRailCollapsed(), false);
+    var btn = $('catalog-toggle');
+    if (btn) {
+      btn.addEventListener('click', function () {
+        applyRailState(!$('card-catalog').classList.contains('collapsed'), true);
+      });
+    }
+  }
+
+  /** 左侧可用模型栏：两列纵向列表（模型名 / 当前生效 Credit 系数，两位小数），
+   *  排序由 state.catalogSort 决定（模型 / Credit 系数，各自 不排序 / 正序 / 倒序 三态，互斥）；
+   *  系数色阶呈现贵贱（青绿=便宜 → 橙红=贵），悬停系数看生效历史；
    *  使用缓存目录时标题标记最近同步时间 */
   function renderModelCatalog(models) {
     var note = $('catalog-sync-note');
@@ -869,28 +1034,20 @@
     $('catalog-count').textContent = models.length ? '（' + models.length + ' 个）' : '';
     var box = $('catalog-grid');
     box.innerHTML = '';
-    box.title = '按模型名称升序；系数颜色越暖表示越贵（青绿=便宜 → 橙红=贵），悬停查看生效历史';
+    syncCatalogSortUI();
     if (!models.length) {
-      box.textContent = '暂无可用模型';
+      var empty = document.createElement('div');
+      empty.className = 'catalog-empty';
+      empty.textContent = '暂无可用模型';
+      box.appendChild(empty);
       return;
     }
-    // 表头行：与 4 列数据格对齐（模型名左 / 系数右）
-    for (var c = 0; c < 4; c++) {
-      var hc = document.createElement('div');
-      hc.className = 'catalog-head-cell';
-      var hl = document.createElement('span');
-      hl.textContent = '模型';
-      var hr = document.createElement('span');
-      hr.textContent = 'Credit 系数';
-      hc.appendChild(hl);
-      hc.appendChild(hr);
-      box.appendChild(hc);
+    // 两列纵向列表：每行 = 模型名（左，超长省略）+ 当前生效 Credit 系数（右），表头在 HTML 里固定一行
+    var items = models.slice();
+    if (state.catalogSort !== 'none') {
+      items.sort(function (a, b) { return compareCatalog(a, b, state.catalogSort); });
     }
-    var items = models.slice().sort(function (a, b) {
-      var ka = a.id.toLowerCase(), kb = b.id.toLowerCase();
-      return ka > kb ? 1 : ka < kb ? -1 : (a.id > b.id ? 1 : -1);
-    });
-    var val = function (m) { return (m && typeof m.credit === 'number') ? m.credit : null; };
+    var val = catalogCredit;
     var nums = items.map(val).filter(function (v) { return v !== null; });
     var lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums);
     var colorOf = function (v) {
@@ -1224,6 +1381,7 @@
   function enterPanel() {
     switchView('panel');
     applyTheme(false);
+    watchHeaderHeight(); // 面板刚可见时页头高度才可测，进入面板后再量一次
     preloadFromCache();
     refreshConnBadge();
     loadAll();
@@ -1389,9 +1547,28 @@
       });
     });
 
+    // 可用模型目录排序：直接点列头（模型 / Credit 系数），每个列头三态循环（不排序 → 正序 → 倒序），
+    // 两列互斥；记住上次选择，切换即本地重排（无需重新请求）
+    state.catalogSort = readCatalogSort();
+    syncCatalogSortUI();
+    Array.prototype.forEach.call(document.querySelectorAll('#catalog-list .catalog-list-head .cat-col'), function (btn) {
+      btn.addEventListener('click', function () {
+        var key = this.getAttribute('data-cat-sort');
+        if (!CATALOG_SORT_NAMES[key]) return;
+        var next = nextCatalogSort(key);
+        if (next === state.catalogSort) return;
+        state.catalogSort = next;
+        saveCatalogSort(next);
+        if (state.modelCatalog.length) renderModelCatalog(state.modelCatalog);
+        else syncCatalogSortUI();
+      });
+    });
+
     initOnboarding();
     initDrawer();
     initQuotaCard();
+    initCatalogRail();
+    watchHeaderHeight();
     applyTheme(false);
 
     // 配置加载与校验：localStorage > config.js
