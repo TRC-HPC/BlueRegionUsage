@@ -247,13 +247,13 @@ body {
   text-align: center;
 }
 
-/* ---------- 主区域 ---------- */
-.panel-main { max-width: 1280px; margin: 0 auto; padding: 16px 24px; }
+/* ---------- 主区域（宽度与内边距统一由 .panel-shell 控制） ---------- */
 
-/* KPI 卡片：8 卡（≥1200 一行 / <1200 4×2 / <768 2 列） */
+/* KPI 卡片：8 卡（≥1620 一行 / 其余 4×2 / <768 2 列）
+   minmax(0, 1fr) 防止轨道被内容撑破（左侧侧栏占宽后卡片更窄，避免整页横向溢出） */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -264,7 +264,7 @@ body {
   box-shadow: var(--shadow);
   padding: 14px;
 }
-.kpi-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; white-space: nowrap; }
+.kpi-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi-value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .kpi-loading { color: var(--text-secondary); }
 
@@ -319,15 +319,14 @@ body {
       "model provider";
   }
 }
-/* ≥1200px：KPI 8 卡一行 */
-@media (min-width: 1200px) {
-  .kpi-grid { grid-template-columns: repeat(8, 1fr); }
+/* ≥1620px：KPI 8 卡一行（左侧可用模型栏占 300px；再窄就排不下 8 张，标签会被截断，故用 4×2） */
+@media (min-width: 1620px) {
+  .kpi-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 }
-/* <768px：KPI 两列 */
+/* <768px：KPI 两列（页面内边距见样式表末尾「左侧可用模型栏」一节） */
 @media (max-width: 767px) {
-  .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel-header { padding: 10px 14px; }
-  .panel-main { padding: 14px; }
 }
 
 /* 图表卡片纵向 flex：图表撑满卡片剩余高度（行高不一致时消除空白） */
@@ -399,16 +398,75 @@ body {
   .quota-fill.over { animation: none; }
 }
 
-/* ---------- 可用模型目录（表格：模型 ID + Credit 系数，三对列紧凑排布） ---------- */
-.card-catalog { margin-bottom: 12px; }
-.catalog-count { font-weight: 400; font-size: 12px; color: var(--text-secondary); }
-/* 可用模型目录: 4 列紧凑网格(首行表头), 模型名升序, 系数色阶(青绿=便宜 -> 橙红=贵) */
-.catalog-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 12px; }
-.catalog-head-cell {
-  display: flex; justify-content: space-between; gap: 10px;
-  padding: 4px 8px; font-size: 11px; font-weight: 600; color: var(--text-secondary);
-  border-bottom: 1px solid var(--border);
+/* ---------- 左侧可用模型栏（贴页面最左，可展开 / 收起到侧边） ---------- */
+/* 布局：页头通铺 → [可用模型栏（紧贴窗口左边，不随宽屏居中） | 主内容] → 页脚通铺；
+   主内容仍与原来一致：max-width 1280 且在页面中居中（左外边距按侧栏实际占宽做补偿，
+   空间不够时才退到侧栏右侧，见 .panel-main 的 margin-left） */
+.panel-shell { --rail-w: 300px; display: flex; align-items: flex-start; gap: 12px; padding: 16px 24px 0 0; }
+.panel-shell.rail-collapsed { --rail-w: 46px; }
+.panel-shell .panel-main {
+  flex: 1 1 auto; min-width: 0; max-width: 1280px;
+  /* 居中补偿：左侧多让出的部分（侧栏占宽 + 12px 间距）用左外边距补回来，
+     使内容在页面中居中（与改造前一致）；结果为负（空间不足）时取 0，
+     即紧贴侧栏右缘、占满剩余宽度 */
+  margin: 0 0 16px max(0px, calc(50% - 640px - var(--rail-w)));
+  padding: 0;
 }
+/* 贴左边：去掉左边框与左侧圆角，做成停靠在页面左沿的栏；
+   sticky 偏移 = 页头高度（sticky 页头会一直压在顶部，侧栏必须停靠在它下方）+ 同一上边距 */
+.catalog-rail {
+  flex: 0 0 300px; width: 300px;
+  align-self: flex-start;
+  position: sticky; top: calc(var(--panel-header-h, 0px) + 16px);
+  max-height: calc(100vh - var(--panel-header-h, 0px) - 32px);
+  display: flex; flex-direction: column;
+  padding: 12px;
+  border-left: 0; border-radius: 0 10px 10px 0;
+  transition: flex-basis .18s ease, width .18s ease, padding .18s ease;
+}
+/* 收起态：只剩一条竖条（竖排标题 + 展开按钮），主内容自动占满剩余宽度 */
+.catalog-rail.collapsed { flex-basis: 46px; width: 46px; padding: 10px 4px; }
+.catalog-rail.collapsed .rail-head { flex-direction: column-reverse; align-items: center; gap: 10px; margin-bottom: 0; }
+.catalog-rail.collapsed .rail-title { writing-mode: vertical-rl; font-size: 12px; letter-spacing: 2px; color: var(--text-secondary); }
+.catalog-rail.collapsed .catalog-count,
+.catalog-rail.collapsed .rail-note,
+.catalog-rail.collapsed .catalog-list { display: none; }
+
+.rail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.rail-title { margin: 0; font-size: 15px; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.catalog-count { font-weight: 400; font-size: 12px; color: var(--text-secondary); }
+.rail-toggle {
+  flex: none; padding: 1px 7px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--card-bg); color: var(--text-secondary); cursor: pointer; font-size: 12px; line-height: 1.6;
+  transition: all .15s;
+}
+.rail-toggle:hover { color: var(--accent); border-color: var(--accent); }
+.rail-note { font-size: 11px; color: var(--text-secondary); margin-bottom: 6px; line-height: 1.5; }
+
+/* 排序直接做在列头上：两列表头各是 1 枚三态按钮（不排序 → 正序 → 倒序），点击切换 */
+/* 方向指示固定宽度，避免 不排序(↕)/正序(↑)/倒序(↓) 切换时列头宽度跳动 */
+.cat-sort-dir { display: inline-block; width: 1em; margin-left: 3px; text-align: center; }
+.cat-col:not(.active) .cat-sort-dir { opacity: .35; }
+
+/* 两列纵向列表：表头一行（模型 / Credit 系数，可点排序），下面每个模型一行，超出侧栏高度内部滚动 */
+.catalog-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.catalog-list-head {
+  display: flex; align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px; font-weight: 600; color: var(--text-secondary);
+}
+/* 列头按钮：等分铺满整行（点击区域覆盖半行），文字与下方数据格对齐，悬停/激活走主题色 */
+.cat-col {
+  flex: 1 1 0; min-width: 0; display: flex; align-items: center;
+  padding: 4px 8px; border: 0; background: none; color: inherit; font: inherit; font-weight: inherit;
+  cursor: pointer; user-select: none; white-space: nowrap; transition: color .15s;
+}
+.cat-col:hover { color: var(--accent); }
+.cat-col:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cat-col.active { color: var(--accent); }
+.cat-col-credit { justify-content: flex-end; }
+.catalog-list-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-top: 2px; }
+.catalog-empty { padding: 10px 8px; font-size: 12px; color: var(--text-secondary); }
 .cat-item {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
   padding: 5px 8px; border-radius: 6px; font-size: 12px;
@@ -416,6 +474,25 @@ body {
 .cat-item:hover { background: rgba(127,127,127,.07); }
 .cat-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cat-credit { font-weight: 600; font-variant-numeric: tabular-nums; flex-shrink: 0; cursor: help; }
+
+/* <1200px：侧栏不再贴窗口左沿，回到主内容上方的一条通铺卡片；列表限高避免挤掉 KPI */
+@media (max-width: 1199px) {
+  .panel-shell { display: block; padding: 14px 14px 0; }
+  .panel-shell .panel-main { max-width: none; margin: 0; padding: 0 0 14px; }
+  .catalog-rail {
+    position: static; width: auto; max-height: none; margin: 0 0 12px; padding: 12px;
+    border-left: 1px solid var(--border); border-radius: 10px;
+  }
+  .catalog-rail.collapsed { width: auto; padding: 8px 12px; }
+  .catalog-rail.collapsed .rail-head { flex-direction: row; align-items: center; margin-bottom: 0; }
+  .catalog-rail.collapsed .rail-title { writing-mode: horizontal-tb; letter-spacing: 0; font-size: 15px; }
+  .catalog-list-body { max-height: 44vh; }
+}
+/* <768px：手机端页面内边距收窄 */
+@media (max-width: 767px) {
+  .panel-shell { padding: 10px 10px 0; }
+  .panel-shell .panel-main { padding: 0 0 10px; }
+}
 
 /* ---------- 明细表 ---------- */
 .table-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }

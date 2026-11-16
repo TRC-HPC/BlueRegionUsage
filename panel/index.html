@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="no-referrer">
 <title>BlueRegion Usage - 个人用量面板</title>
-<link rel="stylesheet" href="css/style.css?v=20261023a">
+<link rel="stylesheet" href="css/style.css?v=20261113b">
 <!-- ECharts CDN：jsdelivr 优先，失败时回退 unpkg（hash 无法确认故不加 integrity，避免写错） -->
 <script>
   window.__echartsFallback = function () {
@@ -101,7 +101,27 @@
 
   <div id="header-notice" class="header-notice hidden"></div>
 
-  <main class="panel-main">
+  <!-- 左侧可用模型栏（/v1/models）：贴页面最左、可收起到侧边；两列纵向列表（模型 / Credit 系数），
+       排序直接点列头：每个列头三态循环（不排序 → 正序 → 倒序），两列互斥，默认 Credit 系数正序=便宜在前；
+       系数色阶表贵贱（青绿=便宜 → 橙红=贵），悬停看生效历史 -->
+  <div class="panel-shell">
+    <aside id="card-catalog" class="card catalog-rail" aria-label="可用模型">
+      <div class="rail-head">
+        <h2 class="rail-title">可用模型<span id="catalog-count" class="catalog-count"></span></h2>
+        <button id="catalog-toggle" class="rail-toggle" type="button" aria-expanded="true" aria-controls="catalog-list" title="收起到侧边">«</button>
+      </div>
+      <div id="catalog-sync-note" class="rail-note hidden"></div>
+      <div id="catalog-list" class="catalog-list">
+        <div class="catalog-list-head">
+          <button type="button" class="cat-col" data-cat-sort="model" aria-pressed="false" title="按模型名称排序：不排序 → 正序 → 倒序">模型<span class="cat-sort-dir" aria-hidden="true">↕</span></button>
+          <button type="button" class="cat-col cat-col-credit" data-cat-sort="credit" aria-pressed="true" title="按 Credit 系数排序：不排序 → 正序 → 倒序">Credit 系数<span class="cat-sort-dir" aria-hidden="true">↑</span></button>
+        </div>
+        <div id="catalog-grid" class="catalog-list-body"></div>
+      </div>
+      <div class="card-state hidden"></div>
+    </aside>
+
+    <main class="panel-main">
     <!-- KPI 卡片区：token 按 OpenAI 规范拆分（req 含缓存命中），三类分别计量；Credit 为估算用量 -->
     <section class="kpi-grid">
       <div class="kpi-card">
@@ -205,13 +225,6 @@
       </div>
     </section>
 
-    <!-- 可用模型目录（/v1/models）：4 列紧凑网格（首行表头），按模型名升序；系数色阶表贵贱（青绿=便宜 → 橙红=贵），悬停看生效历史 -->
-    <section id="card-catalog" class="card card-catalog">
-      <h2 class="card-title">可用模型 <span id="catalog-count" class="catalog-count"></span><span id="catalog-sync-note" class="catalog-count hidden"></span></h2>
-      <div id="catalog-grid" class="catalog-grid"></div>
-      <div class="card-state hidden"></div>
-    </section>
-
     <!-- 明细表 -->
     <section id="card-table" class="card">
       <div class="table-head">
@@ -245,7 +258,8 @@
       </div>
       <div class="card-state hidden"></div>
     </section>
-  </main>
+    </main>
+  </div>
 
   <footer class="panel-footer">BlueRegion Usage v0.4.0 · 数据口径：某日某账号使用某厂商某模型的 Credit 消耗点数 = 输入未命中 Token 量 × 该厂商该模型的输入价格 + 输入缓存命中 Token 量 × 该厂商该模型的缓存价格 + 输出 Token 量 × 该厂商该模型的输出价格</footer>
 </section>
