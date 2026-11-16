@@ -426,6 +426,7 @@ CATALOG_PRICES = {
     # 由 release/build_pricing.py 从内部目录价表生成, 生效日历史区间语义 [from, 下一条 from))
     # 按模型维度与厂商无关; 新模型上线在源表维护后重跑本脚本, 或直接增补此处
     "MiniMax-M3": [{"from": "2026-07-01", "input": 7.92, "cached": 1.58, "output": 31.7}],
+    "MiniMax-M3.1-Flash": [{"from": "2026-11-09", "input": 1, "cached": 0.1, "output": 4}],
     "deepseek-v4-flash": [{"from": "2026-07-01", "input": 3, "cached": 0.1, "output": 9}],
     "deepseek-v4-flash-0731": [{"from": "2026-07-01", "input": 2, "cached": 0.04, "output": 8}],
     "deepseek-v4-pro": [{"from": "2026-07-01", "input": 9, "cached": 0.3, "output": 27}],
@@ -441,6 +442,7 @@ CATALOG_PRICES = {
     "kimi-k2.7": [{"from": "2026-07-01", "input": 6.5, "cached": 1.3, "output": 27}],
     "kimi-k2.7-code": [{"from": "2026-07-01", "input": 6.5, "cached": 1.3, "output": 27}],
     "kimi-k3": [{"from": "2026-07-01", "input": 20, "cached": 2, "output": 100}, {"from": "2026-09-14", "input": 20, "cached": 2, "output": 100}],
+    "kimi-k3.1-pro": [{"from": "2026-11-09", "input": 13, "cached": 1.3, "output": 68}],
     "qwen3.7-max": [{"from": "2026-07-01", "input": 12, "cached": 1.2, "output": 36}],
     "qwen3.7-plus": [{"from": "2026-07-01", "input": 2, "cached": 0.4, "output": 8}],
     "qwen3.8-flash": [{"from": "2026-08-01", "input": 0.8, "cached": 0.1, "output": 2.7}],
