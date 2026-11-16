@@ -506,7 +506,8 @@
   function loadAll() {
     if (state.inFlight) return Promise.resolve();
     state.inFlight = true;
-    var isToday = state.period === 'today';
+    var period = state.period; // 本次请求绑定的周期：在途期间用户切周期则结果整批过期（见 then 开头）
+    var isToday = period === 'today';
     // 布局先行：先切 grid 布局（趋势通铺/分时占位），再渲染内容，避免预载异常时布局错乱
     var chartsGrid = document.querySelector('.charts-grid');
     if (isToday) {
@@ -516,6 +517,8 @@
       chartsGrid.classList.add('no-hourly');
       hide($('card-hourly'));
     }
+    // 网格重排后画布跟随主要靠 ResizeObserver；rAF 再兜底一次，覆盖不支持 RO 的老浏览器
+    requestAnimationFrame(function () { CH.resizeAll(); });
     // 离线优先：先渲染当前周期缓存快照（无骨架屏等待，秒开），后台请求成功后覆盖
     var preloaded = false;
     try { preloaded = renderCurrentPeriodFromCache(); } catch (e) { /* 缓存数据异常时降级骨架屏 */ }
@@ -534,6 +537,10 @@
 
     return fetchAll(state.cfg).then(function (res) {
       state.inFlight = false;
+
+      // 请求在途期间用户切换了周期：旧周期结果整批丢弃（不渲染、不落缓存），
+      // 按新周期补跑——防止旧数据渲染进新视图、写错缓存键（离线回退时串数据）
+      if (state.period !== period) { loadAll(); return; }
 
       // 任一接口 401 → 整页退回引导
       var results = [res.summary, res.daily, res.byModel, res.byProvider, res.perf, res.hourly, res.byModelMonth].filter(Boolean);
@@ -667,6 +674,8 @@
     }).catch(function (err) {
       // 编排层异常兜底
       state.inFlight = false;
+      // 在途期间切换过周期：本次失败同样过期，直接补跑新周期
+      if (state.period !== period) { loadAll(); return; }
       state.consecutiveFails++;
       showHeaderNotice('刷新失败：' + ((err && err.message) || '未知错误'), 'warn');
     });
@@ -1069,6 +1078,8 @@
   // ---------- 手动刷新（10 秒冷却） ----------
   function manualRefresh() {
     if (state.cooldownLeft > 0) return;
+    // 请求在途时点击不生效（loadAll 会早退），也不启动冷却，避免白锁 10 秒
+    if (state.inFlight) return;
     loadAll();
     state.cooldownLeft = 10;
     var btn = $('btn-refresh');
