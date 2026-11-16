@@ -91,11 +91,17 @@
   // ---- 业务接口 ----
   function summary(cfg, window_) { return get(cfg, '/v1/usage/summary', { window: window_ || 'today' }); }
   function daily(cfg, days) { return get(cfg, '/v1/usage/daily', { days: days }); }
+  // daily-credit: 与 daily 同日期范围的逐日 Credit (服务端按 model+provider 当日价目计量);
+  // 旧后端无此端点 (404) 时面板静默回退本月 by-model, 不视为加载失败
+  function dailyCredit(cfg, days) { return get(cfg, '/v1/usage/daily-credit', { days: days }); }
   function hourly(cfg) { return get(cfg, '/v1/usage/hourly'); }
+  // hourly-credit: 与 hourly 同 ts 序列的逐时 Credit; 旧后端 404 时面板不显示 Credit 线
+  function hourlyCredit(cfg) { return get(cfg, '/v1/usage/hourly-credit'); }
   function byModel(cfg, window_) { return get(cfg, '/v1/usage/by-model', { window: window_ }); }
   // by-model 行契约: credit=服务端按日生效折后价计量的窗口总量 (null=目录外/价目或折扣缺失),
   // credit_breakdown={input, cached, output} 三类分项 Credit (credit 为 null 时同为 null);
-  // daily 明细保留供旧面板按日分段及降级口径使用
+  // daily[{date,...,credit}] 逐日明细: credit=该日 Credit (null=该日无生效价目/折扣;
+  // 字段缺省=旧后端), 面板趋势图 Daily Credit 折线与旧面板按日系数自算共用
   function byProvider(cfg, window_) { return get(cfg, '/v1/usage/by-provider', { window: window_ }); }
   function performance(cfg, hours, groupBy) {
     return get(cfg, '/v1/usage/performance', { hours: hours, group_by: groupBy || 'model' });
@@ -152,7 +158,9 @@
     get: get,
     summary: summary,
     daily: daily,
+    dailyCredit: dailyCredit,
     hourly: hourly,
+    hourlyCredit: hourlyCredit,
     byModel: byModel,
     byProvider: byProvider,
     performance: performance,

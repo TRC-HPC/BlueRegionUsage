@@ -27,14 +27,25 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
                as_of, data_freshness_sec}
   daily       {object:"list", timezone, retention_days,
                data:[{date,req_tokens,rsp_tokens,cached_tokens,cache_hit_rate,request_count,complete}]}
+  daily-credit {object:"list", timezone, retention_days,
+               data:[{date, credit}]}
+               (近 N 个本地日逐日 Credit, 日期范围与 daily 完全一致; 按 model+provider
+                当日生效目录价×厂商折扣计量, 无任何可计价分组的当天为 null;
+                面板每日趋势图 Credit 折线用, 旧后端无此端点时面板回退本月 by-model)
   hourly      {object:"list", hours, timezone,
                data:[{ts,req_tokens,rsp_tokens,cached_tokens,request_count,complete}]}
                (整点桶, 默认今日 00:00(UTC+8)->当前小时逐桶补零; hours=N 为近 N 小时滚动)
+  hourly-credit {object:"list", hours, timezone,
+               data:[{ts, credit}]}
+               (与 hourly 同 ts 序列的逐时 Credit; 按 model+provider 该小时所在本地日
+                生效目录价×厂商折扣计量; 空桶 0.0, 有流量但无可计价分组为 null)
   by-model    {object:"list", window, data:[{model,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share,credit,
-               daily:[{date,req_tokens,rsp_tokens,cached_tokens,total_tokens}]}]}
+               daily:[{date,req_tokens,rsp_tokens,cached_tokens,total_tokens,credit}]}]}
                (credit = 服务端按日分段算好的窗口 Credit 用量 (目录价×厂商折扣×分类token),
                无目录价/无折扣/厂商归属未知为 null;
-               daily 逐日明细保留旧面板兼容: 旧面板据此×目录系数自算, 新面板不再使用)
+               daily 逐日明细保留旧面板兼容: 旧面板据此×目录系数自算;
+               daily[].credit = 该日 Credit 分项, 面板趋势图叠加每日 Credit 折线用;
+               该日无生效价目/折扣时为 null, 模型整体无价目时字段缺省 (旧后端形状, 供面板系数回退))
   by-provider {object:"list", window, data:[{provider,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share}]}
   performance {object:"list", hours, data:[{model,ttft_avg_ms,samples_min}]}
   token 口径: req_tokens 为输入总量 (OpenAI 规范, 含缓存命中), 面板拆分为
@@ -68,7 +79,9 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
 接口:
   GET /v1/usage/summary?window=today|week|month      (period 参数同义, 默认 today; 均为 UTC+8 日历对齐)
   GET /v1/usage/daily?days=1..31                     (默认 7)
+  GET /v1/usage/daily-credit?days=1..31              (默认 7; 日期范围与 daily 一致)
   GET /v1/usage/hourly[?hours=1..72]                 (默认今日 00:00 -> 当前小时整点桶)
+  GET /v1/usage/hourly-credit[?hours=1..72]          (与 hourly 同 ts 序列的逐时 Credit)
   GET /v1/usage/by-model?window=today|week|month     (默认 today; data 每行含 daily 逐日明细)
   GET /v1/usage/by-provider?window=today|week|month  (默认 today)
   GET /v1/usage/performance?hours=1..744&group_by=model|provider (默认 24/model)
@@ -525,18 +538,21 @@ def _discount_on(discounts, provider, cat_model, date_str):
 def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
     """窗口 Credit 分项: 逐日 Σ (未命中×input + 命中×cached + 输出×output) × 折扣 ÷ 百万,
     目录价与折扣各自按当日生效值分段求和。providers 为 VMP 模型 label -> provider。
-    返回 {"total", "input", "cached", "output"} (单位 Credit);
-    目录外模型 / 无折扣条目 / 无 provider 归属返回 None (面板 --)"""
+    返回 {"total", "input", "cached", "output", "daily":[{date, credit, input, cached, output}]}
+    (单位 Credit); daily 与入参 daily_rows 等长, 某天无生效目录价/折扣时该天 credit=None
+    (面板据此断线而非按旧系数回退)。目录外模型 / 全窗口无折扣条目 / 无 provider 归属
+    返回 None (面板 --)"""
     cat_model = _catalog_model_for(model_label, catalog)
     provider = providers.get(model_label)
     if not cat_model or not provider:
         return None
-    agg = {"total": 0.0, "input": 0.0, "cached": 0.0, "output": 0.0}
+    agg = {"total": 0.0, "input": 0.0, "cached": 0.0, "output": 0.0, "daily": []}
     has = False
     for row in daily_rows:
         price = _catalog_price_on(catalog, cat_model, row["date"])
         factor = _discount_on(discounts, provider, cat_model, row["date"])
         if price is None or factor is None:
+            agg["daily"].append({"date": row["date"], "credit": None})
             continue
         has = True
         i = max(row["req_tokens"] - row["cached_tokens"], 0) * price[0] * factor / 1e6
@@ -546,6 +562,8 @@ def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
         agg["cached"] += c
         agg["output"] += o
         agg["total"] += i + c + o
+        agg["daily"].append({"date": row["date"], "credit": i + c + o,
+                             "input": i, "cached": c, "output": o})
     return agg if has else None
 
 
@@ -628,6 +646,121 @@ def vmp_daily(consumer, days, auth=None):
             "complete": ds < today0,  # 当日未完结标记 (面板据此降透明度)
         })
     return rows
+
+
+def _vector_pairs(result):
+    """instant vector -> [(model, provider, value)]; 缺 label 的序列跳过"""
+    out = []
+    for r in result:
+        labels = r.get("metric", {})
+        model = labels.get("model", "")
+        provider = labels.get("provider", "")
+        if model and provider:
+            out.append((model, provider, float(r["value"][1])))
+    return out
+
+
+def _bucket_pair_one(consumer, bucket_ts, eval_ts, window, key, metric, auth):
+    """单桶 (日/小时) 单指标按 model+provider 拆分, 供逐日/逐时 Credit 计量"""
+    q = f'sum by (model, provider) (sum_over_time({metric}{{consumer="{esc(consumer)}"}}[{window}]))'
+    return bucket_ts, key, _vector_pairs(vmp_instant(q, eval_ts, auth))
+
+
+def _credit_for_pairs(groups, date):
+    """按 (model, provider) 分组计算某桶 Credit (Credit, has_price)。
+    groups: {(model, provider): {req_tokens, rsp_tokens, cached_tokens}};
+    目录外/无折扣的分组跳过; has_price=False 表示该桶无可计价分组 (与空桶区分)"""
+    credit = 0.0
+    has = False
+    for (model, provider), vals in groups.items():
+        cat_model = _catalog_model_for(model, CATALOG)
+        if not cat_model:
+            continue
+        price = _catalog_price_on(CATALOG, cat_model, date)
+        factor = _discount_on(DISCOUNTS, provider, cat_model, date)
+        if price is None or factor is None:
+            continue
+        has = True
+        req = round(vals.get("req_tokens", 0.0))
+        cached = round(vals.get("cached_tokens", 0.0))
+        rsp = round(vals.get("rsp_tokens", 0.0))
+        credit += max(req - cached, 0) * price[0] * factor / 1e6
+        credit += cached * price[1] * factor / 1e6
+        credit += rsp * price[2] * factor / 1e6
+    return credit, has
+
+
+def vmp_daily_credit(consumer, days, auth=None):
+    """近 N 个本地日 (UTC+8) 的逐日 Credit, 日期范围与 /v1/usage/daily 完全一致。
+    逐日按 model+provider 分组, 以当日生效目录价 × 厂商折扣计量; 某天没有任何
+    可计价分组时 credit=None (面板断线, 不补 0)。查询数 = 天 × 3, 与 by-model
+    的逐日明细同源, 但不需要额外查 request_count / provider 映射。
+    provider 取 VMP label (中文名, 即折扣表厂商键), 同一模型多 provider 时分别计量"""
+    today0 = today_start_ts()
+    day_starts = [today0 - i * 86400 for i in range(days - 1, -1, -1)]
+    metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens", "cached_tokens")]
+    cells = {}  # (day_start, key) -> [(model, provider, value)]
+    with ThreadPoolExecutor(max_workers=DAILY_QUERY_WORKERS) as pool:
+        futs = []
+        for ds in day_starts:
+            eval_ts, window = (None, today_span()) if ds == today0 else (ds + 86400, "1d")
+            for key, metric in metrics:
+                futs.append(pool.submit(_bucket_pair_one, consumer, ds, eval_ts, window, key, metric, auth))
+        for f in futs:
+            ds, key, rows = f.result()
+            cells[(ds, key)] = rows
+
+    out = []
+    for ds in day_starts:
+        groups = {}
+        for key in ("req_tokens", "rsp_tokens", "cached_tokens"):
+            for model, provider, val in cells.get((ds, key), []):
+                groups.setdefault((model, provider), {})[key] = val
+        credit, has = _credit_for_pairs(groups, fmt_date(ds))
+        out.append({"date": fmt_date(ds), "credit": credit if has else None})
+    return out
+
+
+def vmp_hourly_credit(consumer, hours, auth=None):
+    """近 N 个小时桶 (整点对齐) + 当前未完结小时的逐时 Credit; ts 与 /v1/usage/hourly 对齐。
+    历史整点桶用 [1h]@桶末整点, 当前小时用 [已过分钟]@now; 逐桶按 model+provider
+    分组, 以该小时所在本地日的生效目录价 × 厂商折扣计量。空桶 (无任何流量) 返回
+    credit=0.0 与 token 0 对齐; 有流量但无可计价分组时返回 None (面板断线)"""
+    now = now_ts()
+    hour0 = now - (now % 3600)
+    start = hour0 - (hours - 1) * 3600
+    metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens", "cached_tokens")]
+    cells = {}  # (hour_start, key) -> [(model, provider, value)]
+    with ThreadPoolExecutor(max_workers=DAILY_QUERY_WORKERS) as pool:
+        futs = []
+        bs = start
+        while bs <= hour0:
+            if bs < hour0:
+                eval_ts, window = bs + 3600, "1h"
+            else:
+                span_min = max((now - hour0) // 60, 1)
+                if span_min <= 1:  # 整点刚过 1 分钟内不补, 与 vmp_hourly 一致
+                    bs += 3600
+                    continue
+                eval_ts, window = None, f"{span_min}m"
+            for key, metric in metrics:
+                futs.append(pool.submit(_bucket_pair_one, consumer, bs, eval_ts, window, key, metric, auth))
+            bs += 3600
+        for f in futs:
+            bs, key, rows = f.result()
+            cells[(bs, key)] = rows
+
+    out = []
+    bs = start
+    while bs <= hour0:
+        groups = {}
+        for key in ("req_tokens", "rsp_tokens", "cached_tokens"):
+            for model, provider, val in cells.get((bs, key), []):
+                groups.setdefault((model, provider), {})[key] = val
+        credit, has = _credit_for_pairs(groups, fmt_date(bs))
+        out.append({"ts": bs, "credit": credit if (has or not groups) else None})
+        bs += 3600
+    return out
 
 
 def vmp_breakdown(consumer, window, label, auth=None):
@@ -899,6 +1032,9 @@ def _mock_vmp_get(path, params):
     if by_label:
         if "[1d]" in q and "time" in params:
             factor = 1 + (((eval_ts - 86400) // 86400) % 5 - 2) * 0.1
+        elif "[1h]" in q and "time" in params:
+            # 与 ungrouped 分时 range 查询的逐小时抖动一致 (ts 为桶末整点)
+            factor = (1 + ((eval_ts // 3600) % 5 - 2) * 0.1) / 24
         else:
             factor = _mock_window_days(q) or 1.0
         rows = []
@@ -1003,6 +1139,16 @@ def endpoint_daily(consumer, params, auth):
     })
 
 
+def endpoint_daily_credit(consumer, params, auth):
+    days = parse_int(params, "days", 7, 1, RETENTION_DAYS)
+    return _maybe_mock_flag({
+        "object": "list",
+        "timezone": TZ_NAME,
+        "retention_days": RETENTION_DAYS,
+        "data": vmp_daily_credit(consumer, days, auth),
+    })
+
+
 def endpoint_by_model(consumer, params, auth):
     window = get_window(params)
     window_span(window)  # 校验
@@ -1020,6 +1166,12 @@ def endpoint_by_model(consumer, params, auth):
         r["credit"] = bd["total"] if bd else None
         r["credit_breakdown"] = {"input": bd["input"], "cached": bd["cached"],
                                  "output": bd["output"]} if bd else None
+        # 逐日 Credit 随 daily 行一起下发 (面板趋势图叠加每日 Credit 折线用);
+        # bd 为 None (目录外/无折扣) 时不加字段, 保持旧后端响应形状供面板走系数回退
+        if bd:
+            by_date = {d["date"]: d["credit"] for d in bd["daily"]}
+            for row in daily:
+                row["credit"] = by_date.get(row["date"])
     return _maybe_mock_flag({
         "object": "list",
         "window": window,
@@ -1049,15 +1201,20 @@ def endpoint_performance(consumer, params, auth):
     })
 
 
+def resolve_hours(params):
+    """hourly / hourly-credit 共用的桶数解析:
+    显式 hours=N 为近 N 小时滚动; 否则今日 00:00 (UTC+8) -> 当前小时 (分时图默认口径)"""
+    if params.get("hours", [None])[0]:
+        return parse_int(params, "hours", 24, 1, 72)
+    now = now_ts()
+    hour0 = now - (now % 3600)
+    return int((hour0 - today_start_ts(now)) // 3600) + 1
+
+
 def endpoint_hourly(consumer, params, auth):
     # 默认: 今日 00:00 (UTC+8) -> 当前小时 (分时图口径, 横轴从左到右时间递增);
     # 显式 hours=N 时为近 N 小时滚动窗口 (调试用)
-    if params.get("hours", [None])[0]:
-        hours = parse_int(params, "hours", 24, 1, 72)
-    else:
-        now = now_ts()
-        hour0 = now - (now % 3600)
-        hours = int((hour0 - today_start_ts(now)) // 3600) + 1
+    hours = resolve_hours(params)
     return _maybe_mock_flag({
         "object": "list",
         "hours": hours,
@@ -1066,10 +1223,23 @@ def endpoint_hourly(consumer, params, auth):
     })
 
 
+def endpoint_hourly_credit(consumer, params, auth):
+    # ts 与 endpoint_hourly 的桶序列对齐 (同一 resolve_hours 口径)
+    hours = resolve_hours(params)
+    return _maybe_mock_flag({
+        "object": "list",
+        "hours": hours,
+        "timezone": TZ_NAME,
+        "data": vmp_hourly_credit(consumer, hours, auth),
+    })
+
+
 ROUTES = {
     "/v1/usage/summary": endpoint_summary,
     "/v1/usage/daily": endpoint_daily,
+    "/v1/usage/daily-credit": endpoint_daily_credit,
     "/v1/usage/hourly": endpoint_hourly,
+    "/v1/usage/hourly-credit": endpoint_hourly_credit,
     "/v1/usage/by-model": endpoint_by_model,
     "/v1/usage/by-provider": endpoint_by_provider,
     "/v1/usage/performance": endpoint_performance,

@@ -39,7 +39,7 @@ API 网关（独立路由，key-auth 认证 + 限流，鉴权通过后注入消�
 
 ```text
 functions/
-├── ops/             # /v1/usage/* 个人用量查询 API（summary / daily / hourly / by-model / by-provider / performance）
+├── ops/             # /v1/usage/* 个人用量查询 API（summary / daily / daily-credit / hourly / hourly-credit / by-model / by-provider / performance）
 │   ├── vefaas_ops.py
 │   ├── discount.example.json   # 厂商折扣模板（复制为 discount.json 随部署包注入，严禁提交）
 │   └── run.sh
@@ -60,7 +60,7 @@ deploy/              # 部署辅助脚本
 - Credit 用量：服务端按日分段计量——Σ 逐日[（未命中×输入价 + 命中×缓存价 + 输出×输出价）× 厂商折扣]，单价单位 Credit/百万 tokens，跨价格变更自动分段；随 by-model 行级下发，价目缺失时自动降级（旧后端系数回退或 `--`）
 - 输入 Tokens 按 OpenAI 规范拆分：缓存未命中 / 缓存命中 / 输出分别展示
 - Credit 限额提醒：可配置每日 / 每周 / 每月限额（config.js 或页面内「配置限额」），Credit 卡显示离限额差额（未超绿 / 超出红）；「本月 Credit 消耗速度」卡片以满格 = 月限额的进度条 + 匀速基准竖线（月限额 ÷ 当月天数 × 第几天）对比实际消耗，并给出按当前日均速度外推的月底用量预估，预估超限橙色、已超月限额橙色闪烁（设计见 docs/credit-quota-design.md）
-- 每日趋势、今日分时、模型分布、供应商分布图表，密集标签自动抽稀防重叠
+- 每日趋势、今日分时、模型分布、供应商分布图表，密集标签自动抽稀防重叠；每日趋势图叠加**与横轴同范围的逐日 Credit 折线**（`/v1/usage/daily-credit`，含跨月日期；右侧独立副轴，tooltip 显示两位小数），今日分时图叠加**逐时 Credit 折线**（`/v1/usage/hourly-credit`，同一组小时桶）
 - 模型明细表：Tokens / Credit 两组四列对齐展示（输入未命中 / 缓存命中 / 输出 / 合计，分组底色区分），列排序 + CSV 导出（同结构）
 - 可用模型侧栏：贴页面最左侧、可展开 / 收起到侧边的两列纵向列表（模型 / Credit 系数，默认按价格从低到高），排序直接点列头（三态循环：不排序 → 正序 → 倒序，两列互斥），系数色阶青绿 = 便宜 → 橙红 = 贵，悬停系数看生效历史；排序与展开状态记入 localStorage
 - 手动刷新（10s 冷却），浅色 / 深色 / 跟随系统主题，纯静态零构建
@@ -88,7 +88,7 @@ deploy/              # 部署辅助脚本
 
 ## Credit 计量与价目
 
-`/v1/usage/by-model` 每行携带服务端算好的 `credit`（窗口 Credit 用量，目录外/无折扣的模型为 `null`）。折后价 = **目录价 × 厂商折扣**，两段分离：
+`/v1/usage/by-model` 每行携带服务端算好的 `credit`（窗口 Credit 用量，目录外/无折扣的模型为 `null`），`daily[]` 逐日明细还携带当日 `credit`（该日无生效价目/折扣为 `null`，旧后端无该字段）；`/v1/usage/daily-credit?days=N` 与 `/v1/usage/hourly-credit?hours=N` 分别提供与 `daily` / `hourly` 同范围的逐日、逐时 Credit（面板趋势/分时图主路径，旧后端缺失时回退/隐藏）。折后价 = **目录价 × 厂商折扣**，两段分离：
 
 - **目录价（公开）**：按模型维度（与厂商无关，不同厂商同目录模型同价），内置于 `vefaas_ops.py` 的 `CATALOG_PRICES`，结构 `{"<目录模型>": [{"from": "YYYY-MM-DD", "input": x, "cached": y, "output": z}, ...]}`，生效日升序、区间语义 `[from, 下一条 from)`，单位 Credit / 百万 tokens（折扣前）；属公开信息，直接在代码中维护；
 - **厂商折扣（商务敏感）**：按 `厂商 × 目录模型` 维度维护在 `discount.json`（唯一日常维护对象），结构 `{"<厂商>": {"<目录模型>": [{"from": "YYYY-MM-DD", "factor": 系数}, ...]}}`；厂商键为 VMP provider label（中文名），归属查询时从 VMP 天然获得；部署时复制 [`discount.example.json`](functions/ops/discount.example.json) 为 `functions/ops/discount.json` 并随函数部署包注入，该文件已被 `.gitignore` 锚定忽略，**严禁提交**；

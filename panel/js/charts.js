@@ -40,7 +40,12 @@
       chart.__rendered = true;
       chart.setOption(option);
     } else {
-      chart.setOption(Object.assign({ animation: false }, option), { lazyUpdate: true });
+      // replaceMerge: 数据降级时（如旧后端无 daily/hourly-credit）新 option 少一条 Credit
+      // series/副轴/图例项，默认 merge 会把旧组件留在图上，必须按组件类型整体替换
+      chart.setOption(Object.assign({ animation: false }, option), {
+        lazyUpdate: true,
+        replaceMerge: ['series', 'yAxis', 'legend']
+      });
     }
   }
 
@@ -82,7 +87,16 @@
   var COLOR_CACHED = '#9254de';    // 输入·缓存命中
   var COLOR_RSP = '#36cfc9';       // 输出 tokens
   var COLOR_LINE = '#f7b500';      // 请求数折线
+  var COLOR_CREDIT = '#eb2f96';    // 每日 Credit 折线（品红，与请求数金色区分）
   var PALETTE = ['#4c9aff', '#36cfc9', '#f7b500', '#ff7a45', '#9254de', '#73d13d', '#ff85c0', '#40a9ff'];
+
+  /** Credit 副轴刻度：小值保留两位小数并去掉尾零，大值收成 k，避免坐标轴标签过宽 */
+  function creditAxisLabel(v) {
+    if (v === null || v === undefined || !isFinite(Number(v))) return '';
+    v = Number(v);
+    if (Math.abs(v) >= 1000) return (v / 1000).toFixed(1) + 'k';
+    return String(Number(v.toFixed(2)));
+  }
 
   function baseTooltip() {
     return {
@@ -96,27 +110,86 @@
   /**
    * token 三类堆叠柱 + 请求数折线（副轴）的通用 option
    * items: [{ label, tipTitle, uncached, cached, rsp, cnt, complete }]
+   * opts.credit: 与 items 等长的每日 Credit 数组（仅趋势图传入，分时图不传；无值用 null 断线）
    * 未完结桶（complete=false）柱子降透明度
    */
-  function stackOption(items, fmt) {
-    var labels = [], uncached = [], cached = [], rsp = [], cnt = [];
-    items.forEach(function (it) {
+  function stackOption(items, fmt, opts) {
+    opts = opts || {};
+    var creditSrc = opts.credit || [];
+    var labels = [], uncached = [], cached = [], rsp = [], cnt = [], credit = [];
+    var hasCredit = false;
+    items.forEach(function (it, idx) {
       labels.push(it.label);
       var barStyle = it.complete === false ? { opacity: 0.45 } : undefined;
       uncached.push({ value: it.uncached, itemStyle: barStyle });
       cached.push({ value: it.cached, itemStyle: barStyle });
       rsp.push({ value: it.rsp, itemStyle: barStyle });
       cnt.push(it.cnt);
+      var cv = creditSrc[idx];
+      if (typeof cv === 'number' && isFinite(cv)) {
+        hasCredit = true;
+        credit.push(cv);
+      } else {
+        credit.push(null);
+      }
     });
+    var legendData = ['输入（缓存未命中）', '输入（缓存命中）', '输出 Tokens', '请求数'];
+    var colors = [COLOR_UNCACHED, COLOR_CACHED, COLOR_RSP, COLOR_LINE];
+    var yAxis = [
+      { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
+      { type: 'value', splitLine: { show: false }, axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } }
+    ];
+    var series = [
+      { name: '输入（缓存未命中）', type: 'bar', stack: 'tokens', data: uncached, barMaxWidth: 32 },
+      { name: '输入（缓存命中）', type: 'bar', stack: 'tokens', data: cached, barMaxWidth: 32 },
+      { name: '输出 Tokens', type: 'bar', stack: 'tokens', data: rsp, barMaxWidth: 32 },
+      { name: '请求数', type: 'line', yAxisIndex: 1, data: cnt, smooth: true, symbolSize: 6, lineStyle: { width: 2 } }
+    ];
+    if (hasCredit) {
+      legendData.push('Credit');
+      colors.push(COLOR_CREDIT);
+      yAxis.push({
+        type: 'value',
+        position: 'right',
+        offset: 42,
+        splitLine: { show: false },
+        axisLabel: { color: COLOR_CREDIT, formatter: creditAxisLabel }
+      });
+      series.push({
+        name: 'Credit',
+        type: 'line',
+        yAxisIndex: 2,
+        data: credit,
+        smooth: true,
+        symbolSize: 6,
+        lineStyle: { width: 2.5 },
+        itemStyle: { color: COLOR_CREDIT },
+        // 非本月日期 / 当日无生效价目时保持断点，不能画成 0
+        connectNulls: false
+      });
+    }
+    var legend = {
+      data: legendData,
+      top: 0,
+      itemGap: 14,
+      textStyle: { fontSize: 12 }
+    };
+    // 5 项图例在窄卡片（今日视图半宽）可能放不下，用滚动图例避免换行挤压绘图区；
+    // 无 Credit 时保持原有 plain 图例，不影响分时图
+    if (hasCredit) legend.type = 'scroll';
     return {
-      color: [COLOR_UNCACHED, COLOR_CACHED, COLOR_RSP, COLOR_LINE],
+      color: colors,
       tooltip: Object.assign(baseTooltip(), {
         formatter: function (params) {
           var idx = params[0].dataIndex;
           var it = items[idx];
           var html = it.tipTitle + (it.complete === false ? '（进行中）' : '') + '<br/>';
           params.forEach(function (p) {
-            html += p.marker + p.seriesName + '：' + fmt.fullNumber(p.value) + '<br/>';
+            var isCredit = p.seriesName === 'Credit';
+            var text = isCredit
+              ? (p.value === null || p.value === undefined ? '--' : fmt.credit(p.value))
+              : fmt.fullNumber(p.value);
+            html += p.marker + p.seriesName + '：' + text + '<br/>';
           });
           var totalIn = it.uncached + it.cached;
           html += '输入合计：' + fmt.fullNumber(totalIn)
@@ -124,33 +197,22 @@
           return html;
         }
       }),
-      legend: {
-        data: ['输入（缓存未命中）', '输入（缓存命中）', '输出 Tokens', '请求数'],
-        top: 0,
-        itemGap: 14,
-        textStyle: { fontSize: 12 }
-      },
-      grid: { left: 8, right: 16, top: 40, bottom: 28, containLabel: true },
+      legend: legend,
+      // 第三副轴偏移 42px，右侧需额外留白容纳 Credit 刻度（小数为两位，窄卡片易被裁）
+      grid: { left: 8, right: hasCredit ? 68 : 16, top: 40, bottom: 28, containLabel: true },
       // hideOverlap: 标签密集 (月视图 31 天/分时 24 小时) 时自动抽稀, 避免 axisLabel 互相重叠
       xAxis: { type: 'category', data: labels, axisTick: { alignWithLabel: true }, axisLabel: { hideOverlap: true } },
-      yAxis: [
-        { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
-        { type: 'value', splitLine: { show: false }, axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } }
-      ],
-      series: [
-        { name: '输入（缓存未命中）', type: 'bar', stack: 'tokens', data: uncached, barMaxWidth: 32 },
-        { name: '输入（缓存命中）', type: 'bar', stack: 'tokens', data: cached, barMaxWidth: 32 },
-        { name: '输出 Tokens', type: 'bar', stack: 'tokens', data: rsp, barMaxWidth: 32 },
-        { name: '请求数', type: 'line', yAxisIndex: 1, data: cnt, smooth: true, symbolSize: 6, lineStyle: { width: 2 } }
-      ]
+      yAxis: yAxis,
+      series: series
     };
   }
 
   /**
    * 每日用量趋势：输入拆分为 缓存未命中/缓存命中（OpenAI 规范 req 含命中），
-   * 与输出三类堆叠 + 请求数折线
+   * 与输出三类堆叠 + 请求数折线；creditByDate（date -> Credit）非空时叠加每日 Credit 折线。
+   * Credit 仅覆盖当前自然月（1 日至今），趋势窗口超出本月的日期留空断线。
    */
-  function trendOption(rows, fmt) {
+  function trendOption(rows, fmt, creditByDate) {
     var items = rows.map(function (r) {
       var cached = r.cached_tokens || 0;
       return {
@@ -163,11 +225,14 @@
         complete: r.complete
       };
     });
-    return stackOption(items, fmt);
+    var credit = rows.map(function (r) {
+      return creditByDate ? creditByDate[r.date] : null;
+    });
+    return stackOption(items, fmt, { credit: credit });
   }
 
-  /** 今日分时：整点小时桶，当前未完结小时降透明度 */
-  function hourlyOption(rows, fmt) {
+  /** 今日分时：整点小时桶，当前未完结小时降透明度；creditByTs（ts -> Credit）非空时叠加逐时 Credit */
+  function hourlyOption(rows, fmt, creditByTs) {
     var items = rows.map(function (r) {
       var cached = r.cached_tokens || 0;
       return {
@@ -180,7 +245,10 @@
         complete: r.complete
       };
     });
-    return stackOption(items, fmt);
+    var credit = rows.map(function (r) {
+      return creditByTs ? creditByTs[r.ts] : null;
+    });
+    return stackOption(items, fmt, { credit: credit });
   }
 
   /** 模型分布：横向条形图，Top 10，其余合并"其他"；按 total_tokens 降序 */
