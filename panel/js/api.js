@@ -7,6 +7,35 @@
   'use strict';
 
   var TIMEOUT_MS = 10000;
+  var PROBE_TIMEOUT_MS = 5000;
+  var PROBE_CACHE_MS = 5000;
+
+  // no-cors 可达性探测结果短缓存: 并发多接口同时失败时共用同一次探测, 5s 内不重探
+  var probeCache = { key: '', at: 0, promise: null };
+
+  /**
+   * no-cors 模式探测网关可达性。no-cors 不校验 CORS 头, 只要网络层建联成功、
+   * 服务端返回任何响应(含被 CORS 拦截的 401)都会 resolve(opaque);
+   * 仅域名解析失败 / 连接被拒时 reject。借此区分「地址不可达」与「响应被 CORS 拦截」。
+   */
+  function probeGateway(base) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, PROBE_TIMEOUT_MS);
+    return fetch(base + '/v1/models', { method: 'GET', mode: 'no-cors', signal: ctrl.signal })
+      .then(function () { clearTimeout(timer); return true; })
+      .catch(function () { clearTimeout(timer); return false; });
+  }
+
+  function probeCached(base) {
+    var now = Date.now();
+    if (probeCache.key === base && (now - probeCache.at) < PROBE_CACHE_MS && probeCache.promise) {
+      return probeCache.promise;
+    }
+    probeCache.key = base;
+    probeCache.at = now;
+    probeCache.promise = probeGateway(base).catch(function () { return false; });
+    return probeCache.promise;
+  }
 
   function normalizeError(err, status) {
     if (err && err.name === 'AbortError') {
@@ -83,7 +112,24 @@
         });
       }).catch(function (err) {
         clearTimeout(timer);
-        reject(normalizeError(err));
+        var nerr = normalizeError(err);
+        if (nerr.code !== 'network') { reject(nerr); return; }
+        // fetch TypeError 有两种可能: 网络层不可达 / 响应被 CORS 拦截(真实状态码被浏览器掩盖)。
+        // 网关对鉴权失败的 401 不附加跨域响应头, 错误 Key 在浏览器侧表现为 CORS 错误而非 401——
+        // 用 no-cors 探测区分(见 probeGateway), 把「网关可达被拦」指向 Key/跨域配置, 而非笼统的地址不可达
+        probeCached(base).then(function (reachable) {
+          if (reachable) {
+            reject({
+              status: null, code: 'network',
+              message: '网关可达，但请求被浏览器跨域策略拦截（响应未带 CORS 头）。最常见原因是 API Key 无效——网关对鉴权失败的 401 响应不附加跨域头，浏览器将其误报为网络错误。请核对 API Key；若 Key 确认无误，请检查网关路由的跨域策略'
+            });
+          } else {
+            reject({
+              status: null, code: 'network',
+              message: '网络失败：网关地址不可达（域名无法解析或连接被拒绝），请检查网关地址'
+            });
+          }
+        });
       });
     });
   }
