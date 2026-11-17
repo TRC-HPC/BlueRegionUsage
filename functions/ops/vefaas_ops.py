@@ -1268,7 +1268,7 @@ def endpoint_mock_models(consumer, params, auth):
             if e["from"] <= today:
                 cur = e["credit"]
         data.append({
-            "id": r[0], "object": "model", "created": 1700000000,
+            "id": r[0], "name": r[0], "object": "model", "created": 1700000000,
             "owned_by": "mock", "credit": cur, "credit_history": hist,
         })
     return {"object": "list", "data": data, "consumer": consumer, "mock": True}
