@@ -42,7 +42,7 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
   `(未命中 × 输入价 + 命中 × 缓存价 + 输出 × 输出价) × 厂商折扣 ÷ 1e6`
 
   目录价与折扣都取**当天生效值**；`provider` 取 VMP label（中文名，即折扣表厂商键）。同一模型多 provider 时分别计量，不合并后套单一折扣。
-- 某天没有任何可计价分组（目录外/无折扣/无 provider 归属）时 `credit` 为 `null`；面板断线，不补 0。
+- 空日（完全无流量）返回 `credit=0.0`，与 `/v1/usage/daily` 的 token 0 对齐、折线连续；有流量但没有任何可计价分组（目录外/无折扣/无 provider 归属）时 `credit=null`，面板断线。
 - 查询数 = `N × 3`（三个 token 指标各一次按 model+provider 聚合），不额外查 provider 映射，也不重复 `daily` 的 `request_count` 查询；结果走函数 TTL 缓存。
 
 ### 3.2 `GET /v1/usage/by-model` 的逐日明细（回退路径）
@@ -101,7 +101,7 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 - 副轴刻度自适应（小数去尾零、大值收 `k`），折线使用品红色 `#eb2f96`，与请求数金色区分；
 - tooltip 对 Credit 使用 `F.credit`（两位小数），其它序列仍用完整千分位；
 - 图例在 5 项时使用 `scroll`，避免窄卡片换行挤压绘图区；分时图（4 项）保持原有 plain 图例；
-- `connectNulls: false`：无价目/无数据日期保持断点，不补 0。
+- `connectNulls: false`：有流量但无价目的日期保持断点；完全无流量的日期为 `0`，折线连续。
 
 ### 4.3 回退聚合（`buildDailyCreditMap`）
 
@@ -133,11 +133,11 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 - 旧后端无 `daily-credit` / `hourly-credit` 端点（404）：面板静默降级（日趋势回退本月 `by-model`，分时只少一条 Credit 线），不提示加载失败；若 `/v1/models` 也无系数，则不显示 Credit 副轴与折线，其它图表正常。
 - 保留 `by-model.daily[].credit` 作为回退路径的逐日数据源；不修改价格/折扣数据，不改变「价目/折扣不出服务端」的约束。
 - 不影响：Credit KPI 与限额提示、月度 pacing 卡片、模型分布、供应商分布、分时图原有 tokens/请求数序列与布局、模型明细表、CSV 导出、模型目录卡。
-- VMP 保留期不足 31 天时，早期日期按 `daily` 端点同样的方式返回空/0，Credit 对应日期为 `null`。
+- VMP 保留期不足 31 天时，早期日期按 `daily` 端点同样的方式返回空/0，Credit 对应日期为 `0.0`（无流量）。
 
 ## 6. 验收清单
 
-1. 后端口径：`daily-credit` 与 `daily` 的日期序列完全一致；本月日期的 Credit 与 `by-model.daily[].credit` 求和一致；跨月日期有值。
+1. 后端口径：`daily-credit` 与 `daily` 的日期序列完全一致；本月日期的 Credit 与 `by-model.daily[].credit` 求和一致；跨月日期有值；空日为 `0.0`，有流量但无可计价分组为 `null`。
 2. 面板（新后端）：今日 14 天（含上月日期）、本周跨月、本月三种视图下，Credit 折线与横轴同范围；tooltip 显示两位小数；深/浅色主题、窄屏均可用。
 3. 今日分时：`hourly-credit` 与 `hourly` 的 ts 序列一致；空桶 Credit=0、无可计价分组断点；tooltip 两位小数；旧后端 404 时不显示 Credit 线且无错误提示。
 4. 面板（旧后端/404）：不出现“部分数据加载失败”提示；日趋势折线回退到本月 1 日至今；无系数时不出现 Credit 副轴。
@@ -154,3 +154,7 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 | `panel/index.html` / `panel/css/style.css` | 趋势/分时卡片副标动态显示 Credit 范围 |
 | `opencode-plugin/src/shared.ts` | `by-model` 逐日 `credit` 类型同步 |
 | `README.md` / `docs/credit-quota-design.md` | 功能与口径说明 |
+
+## 8. 修订记录
+
+- 2026-11-17：`daily-credit` 的无流量日由 `null` 改为 `0.0`，与 `daily` 的 token 0 及 `hourly-credit` 空桶口径一致；只有「有流量但无可计价分组」仍返回 `null` 断线。原因：每日趋势横轴包含无调用日，断点会被误读为数据缺失；同时原实现与分时/回退路径行为不一致。
