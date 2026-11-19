@@ -290,7 +290,6 @@ body {
   padding: 14px;
 }
 .card-title { margin: 0 0 10px; font-size: 15px; }
-.card-sub { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--text-secondary); }
 
 .charts-grid {
   display: grid;

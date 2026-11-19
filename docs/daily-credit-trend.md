@@ -91,16 +91,16 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 1. `creditTrend` 且分页匹配 → 直接按 `date -> credit` 建映射（与横轴同范围）；
 2. 否则 → `buildDailyCreditMap(state.cache.byModelMonth)`（本月 1 日至今，见 4.3）。
 
-卡片副标题动态显示：主路径为「Credit 与横轴同范围」，回退路径为「Credit 本月 1 日至今（回退）」。
+回退路径下 Credit 折线仅覆盖本月 1 日至今（折线长度即范围），卡片标题不再显示范围副标题。
 
 ### 4.2 图表
 
 `charts.js` 的 `stackOption()` 增加可选 `opts.credit`：
 
 - 仅当至少一天有有效 Credit 时，才追加第三个右侧副轴与 `Credit` 折线；
-- 副轴刻度自适应（小数去尾零、大值收 `k`），折线使用品红色 `#eb2f96`，与请求数金色区分；
+- 副轴刻度自适应（小数去尾零、大值收 `k`），Credit 折线与轴刻度用品红色 `#eb2f96`，请求数折线与轴刻度用金色，三轴可区分；
 - tooltip 对 Credit 使用 `F.credit`（两位小数），其它序列仍用完整千分位；
-- 图例在 5 项时使用 `scroll`，避免窄卡片换行挤压绘图区；分时图（4 项）保持原有 plain 图例；
+- 图例 5 项使用短名一屏放下（tooltip 仍显示全称）；极窄屏才回落到 `scroll`；分时图同样处理；
 - `connectNulls: false`：有流量但无价目的日期保持断点；完全无流量的日期为 `0`，折线连续。
 
 ### 4.3 回退聚合（`buildDailyCreditMap`）
@@ -124,7 +124,7 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 
 - `fetchAll` 在今日分页额外并行请求 `hourly-credit`；它与 `hourly` 使用同一套默认桶序列。
 - `renderHourlyChart` 把 `ts -> credit` 映射传给 `hourlyOption`，复用 `stackOption` 的第三副轴 + 品红折线；图例出现 `Credit`。
-- 有有效 Credit 时卡片副标显示「Credit 逐时」；旧后端 404 或没有可计价数据时不显示副标与 Credit 线，分时图保持原样。
+- 旧后端 404 或没有可计价数据时不显示 Credit 线，分时图保持原样；卡片标题不显示额外副标。
 - 空桶返回 `0`，折线在无流量小时贴 0；有流量但无可计价分组的小时为 `null`，折线断点。
 
 ## 5. 边界与不改变的行为
@@ -149,12 +149,13 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 |------|------|
 | `functions/ops/vefaas_ops.py` | 新增 `daily-credit` / `hourly-credit` 端点与 `vmp_daily_credit` / `vmp_hourly_credit`；`by-model.daily[]` 写入 `credit`（回退路径） |
 | `panel/js/api.js` | 新增 `dailyCredit(cfg, days)` / `hourlyCredit(cfg)` |
-| `panel/js/app.js` | `fetchAll` 并行取 `daily-credit`（今日再加 `hourly-credit`）；`creditTrend`/`hourlyCredit` 选源与缓存；`buildDailyCreditMap` 回退聚合；趋势/分时图补渲染 |
-| `panel/js/charts.js` | `stackOption`/`trendOption`/`hourlyOption` 支持 Credit 副轴与折线、tooltip 格式化 |
-| `panel/index.html` / `panel/css/style.css` | 趋势/分时卡片副标动态显示 Credit 范围 |
+| `panel/js/app.js` | `fetchAll` 并行取 `daily-credit`（今日再加 `hourly-credit`）；`creditTrend`/`hourlyCredit` 选源与缓存；`buildDailyCreditMap` 回退聚合；趋势/分时图补渲染；移除 Credit 范围副标 |
+| `panel/js/charts.js` | `stackOption`/`trendOption`/`hourlyOption` 支持 Credit 副轴与折线、tooltip 格式化；请求数轴金色刻度、图例短名、第三轴间距自适应 |
+| `panel/index.html` / `panel/css/style.css` | 移除趋势/分时卡片副标与 `.card-sub` 样式 |
 | `opencode-plugin/src/shared.ts` | `by-model` 逐日 `credit` 类型同步 |
 | `README.md` / `docs/credit-quota-design.md` | 功能与口径说明 |
 
 ## 8. 修订记录
 
+- 2026-11-19：面板 Credit 折线可读性优化：请求数轴刻度改用金色、Credit 轴刻度用品红；图例改短名避免 5 项分页；第三轴偏移与右侧留白按请求数刻度宽度自适应；移除「Credit 与横轴同范围」「Credit 逐时」口径副标。
 - 2026-11-17：`daily-credit` 的无流量日由 `null` 改为 `0.0`，与 `daily` 的 token 0 及 `hourly-credit` 空桶口径一致；只有「有流量但无可计价分组」仍返回 `null` 断线。原因：每日趋势横轴包含无调用日，断点会被误读为数据缺失；同时原实现与分时/回退路径行为不一致。
