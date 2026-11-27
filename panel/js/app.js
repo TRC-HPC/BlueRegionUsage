@@ -948,8 +948,10 @@
     var card = $('card-model');
     if (!list.length) { setCardState(card, 'empty'); return; }
     setCardState(card, 'ready');
-    // 图例/坐标轴也统一用展示名（'其他（N 个模型）' 这类聚合项不含 id，映射后原样保留）
-    CH.setOption('model', $('chart-model'), CH.modelBarOption(withDisplayNames(list), fmt()));
+    // 图例/坐标轴也统一用展示名（'其他（N 个模型）' 这类聚合项不含 id，映射后原样保留）；
+    // 传入图表宽度供 y 轴标签区自适应，避免长名称被截断或挤压柱状区
+    var el = $('chart-model');
+    CH.setOption('model', el, CH.modelBarOption(withDisplayNames(list), fmt(), el ? el.clientWidth : 0));
   }
 
   function renderProviderChart(list) {
