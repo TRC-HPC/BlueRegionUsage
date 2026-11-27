@@ -985,24 +985,51 @@
   }
 
   // ---------- 模型 id → 展示名（主体区与侧栏统一显示名称） ----------
+  /** 模型标识归一化：去厂商前缀（`vendor/`）与分隔符后转小写，
+   *  用于容忍 gateway 两侧命名不完全一致（大小写、`-`/`_`/`.`/空格、前缀方向不同） */
+  function normModelKey(s) {
+    if (!s) return '';
+    s = String(s).toLowerCase();
+    var slash = s.lastIndexOf('/');
+    if (slash >= 0) s = s.slice(slash + 1);
+    return s.replace(/[\s\-_.]+/g, '');
+  }
+
   /**
-   * 在目录里查 by-model / 图表用的模型 label：
-   * 精确匹配目录 id，或「厂商/目录id」形式的后缀匹配（README 约定的 label 形态）。
-   * 目录外模型（查不到）返回 null。
+   * 在目录里查 by-model / 图表用的模型 label，按「从严到宽」四步匹配：
+   * 1) 忽略大小写的精确匹配；
+   * 2) label 带厂商前缀（`vendor/目录id`，README 约定的形态）；
+   * 3) 反过来：目录 id 带厂商前缀而 label 没有（gateway 两种写法都出现过）；
+   * 4) 两边都去掉厂商前缀与 - _ . 空格后比较（兜底，容忍命名风格差异）。
+   * 都查不到（目录外模型）返回 null。
    */
   function findCatalogModel(label) {
     var list = state.modelCatalog || [];
-    var i, m;
+    if (!label) return null;
+    var lower = String(label).toLowerCase();
+    var i, m, id, idLower;
     for (i = 0; i < list.length; i++) {
-      if (list[i] && list[i].id === label) return list[i];
+      m = list[i];
+      if (m && m.id && String(m.id).toLowerCase() === lower) return m;
     }
     for (i = 0; i < list.length; i++) {
       m = list[i];
       if (!m || !m.id) continue;
-      if (label.length > m.id.length && label.slice(-m.id.length) === m.id &&
-          label.charAt(label.length - m.id.length - 1) === '/') {
-        return m;
+      idLower = String(m.id).toLowerCase();
+      if (lower.length > idLower.length && lower.slice(-idLower.length) === idLower &&
+          lower.charAt(lower.length - idLower.length - 1) === '/') {
+        return m;  // label = 厂商/目录id
       }
+      if (idLower.length > lower.length && idLower.slice(-lower.length) === lower &&
+          idLower.charAt(idLower.length - lower.length - 1) === '/') {
+        return m;  // 目录id = 厂商/label
+      }
+    }
+    var key = normModelKey(label);
+    if (!key) return null;
+    for (i = 0; i < list.length; i++) {
+      m = list[i];
+      if (m && m.id && normModelKey(m.id) === key) return m;
     }
     return null;
   }
@@ -1017,11 +1044,39 @@
     return name || label;
   }
 
+  // 排查用：浏览器控制台执行 __BRU_DEBUG_MODELS() 可查看「目录 id / 用量里的 label / 匹配结果」，
+  // 用于定位「左侧有名称、右侧仍显示 id」这类命名不一致问题（不影响正常渲染）
+  window.__BRU_DEBUG_MODELS = function () {
+    var list = state.cache.model || [];
+    var catalogIds = (state.modelCatalog || []).map(function (m) { return m.id; });
+    return {
+      catalogSize: catalogIds.length,
+      catalogIds: catalogIds,
+      rows: list.map(function (r) {
+        var hit = findCatalogModel(r.model);
+        return {
+          usageLabel: r.model,
+          matchedCatalogId: hit ? hit.id : null,
+          displayName: hit ? catalogLabel(hit) : null
+        };
+      })
+    };
+  };
+
   /** 批量取展示名：同一模型可能被不同厂商前缀拆成多行（volcengine/x 与 x），
    *  映射后会出现同名无法区分——这类冲突保留名称、补厂商前缀消歧（X（volcengine）），
    *  既满足「统一显示名称」又不至于出现两行一模一样 */
   function displayNamesFor(list) {
     var names = list.map(function (r) { return modelDisplayName(r.model); });
+    // 目录非空却匹配不上的 label：大概率是两侧命名差异，打到控制台便于排查（不影响展示）
+    if (state.modelCatalog && state.modelCatalog.length) {
+      var unmatched = list.filter(function (r) { return !findCatalogModel(r.model); });
+      if (unmatched.length) {
+        console.warn('[BRU] 以下模型未能与 /v1/models 目录对应，暂显示原始 id：',
+          unmatched.map(function (r) { return r.model; }),
+          '目录 id 示例：', state.modelCatalog.slice(0, 5).map(function (m) { return m.id; }));
+      }
+    }
     var counts = {};
     names.forEach(function (n) { counts[n] = (counts[n] || 0) + 1; });
     return names.map(function (n, i) {
