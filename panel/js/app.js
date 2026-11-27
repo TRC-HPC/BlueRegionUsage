@@ -1669,6 +1669,16 @@
     share: function (r) { return r.share }
   };
 
+  /** 目录（id→名称映射）就绪后，补绘依赖它的视图：模型分布图 + 明细表。
+   *  /v1/models 常常比 by-model 晚返回，两处会先用 id 渲染；目录到货后不重绘就会出现
+   *  「左侧列表已是名称、右侧仍是 id」的不一致（此前只补绘了 Credit 相关视图） */
+  function refreshNameDependentViews() {
+    var list = state.cache.model;
+    if (!list || !list.length) return;
+    renderModelChart(list);
+    renderTable(list);   // renderTable 内部会按当前目录重算 _displayName
+  }
+
   function renderTable(list) {
     var card = $('card-table');
     if (!list.length) { setCardState(card, 'empty'); renderTbody([]); return; }
@@ -1721,7 +1731,8 @@
     tbody.innerHTML = '';
     rows.forEach(function (r) {
       var tr = document.createElement('tr');
-      var nameTd = td(r._displayName || r.model);
+      // _displayName 由 renderTable 按当前目录算好；缺失时现场兜底，避免回落到 id
+      var nameTd = td(r._displayName || modelDisplayName(r.model));
       if (nameTd.textContent !== r.model) nameTd.title = r.model;
       tr.appendChild(nameTd);
       tr.appendChild(td(F.fullNumber(r.request_count), 'num'));
@@ -1862,6 +1873,7 @@
           '\n可用模型 ' + r.models.length + ' 个：' + r.modelIds.join('、');
         renderModelCatalog(r.models);
         // 目录载入后 Credit 系数才可用，补渲染用量卡/趋势 Credit 折线/月进度条（消除与 by-model 的竞态）
+        refreshNameDependentViews();
         if (state.cache.model) renderCreditKpi(state.cache.model);
         rerenderTrendWithCredit();
         if (state.cache.byModelMonth) renderQuotaBar(state.cache.byModelMonth);
@@ -1884,6 +1896,7 @@
           '消费者：' + (state.consumer || '未知（无缓存）') +
           '\n模型目录' + (cached ? '来自缓存（同步于 ' + F.dateTime(state.catalogSyncedAt) + '）' : '暂无缓存可用') +
           '\n用量数据若拉取失败将展示最近缓存';
+        refreshNameDependentViews();  // 缓存目录同样要让表格/图表按名称重绘
         if (state.cache.model) renderCreditKpi(state.cache.model);
         rerenderTrendWithCredit();
         if (state.cache.byModelMonth) renderQuotaBar(state.cache.byModelMonth);
