@@ -909,8 +909,6 @@
     } else {
       creditByDate = buildDailyCreditMap(state.cache.byModelMonth);
     }
-    var sub = $('trend-sub');
-    if (sub) sub.textContent = creditReady ? 'Credit 与横轴同范围' : 'Credit 本月 1 日至今（回退）';
     CH.setOption('trend', $('chart-trend'), CH.trendOption(rows, fmt(), creditByDate));
   }
 
@@ -925,20 +923,14 @@
     var card = $('card-hourly');
     if (!rows.length) { setCardState(card, 'empty'); return; }
     setCardState(card, 'ready');
-    var creditByTs = null, hasCredit = false;
+    var creditByTs = null;
     if (state.cache.hourlyCredit) {
       creditByTs = {};
       state.cache.hourlyCredit.forEach(function (d) {
         if (d && typeof d.credit === 'number') {
           creditByTs[d.ts] = d.credit;
-          hasCredit = true;
         }
       });
-    }
-    var sub = $('hourly-sub');
-    if (sub) {
-      sub.textContent = hasCredit ? 'Credit 逐时' : '';
-      if (hasCredit) show(sub); else hide(sub);
     }
     CH.setOption('hourly', $('chart-hourly'), CH.hourlyOption(rows, fmt(), creditByTs));
   }

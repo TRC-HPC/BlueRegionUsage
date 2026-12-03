@@ -30,8 +30,9 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
   daily-credit {object:"list", timezone, retention_days,
                data:[{date, credit}]}
                (近 N 个本地日逐日 Credit, 日期范围与 daily 完全一致; 按 model+provider
-                当日生效目录价×厂商折扣计量, 无任何可计价分组的当天为 null;
-                面板每日趋势图 Credit 折线用, 旧后端无此端点时面板回退本月 by-model)
+                当日生效目录价×厂商折扣计量; 空日为 0.0 (与 token 0 对齐),
+                有流量但无可计价分组为 null; 面板每日趋势图 Credit 折线用,
+                旧后端无此端点时面板回退本月 by-model)
   hourly      {object:"list", hours, timezone,
                data:[{ts,req_tokens,rsp_tokens,cached_tokens,request_count,complete}]}
                (整点桶, 默认今日 00:00(UTC+8)->当前小时逐桶补零; hours=N 为近 N 小时滚动)
@@ -696,8 +697,9 @@ def _credit_for_pairs(groups, date):
 
 def vmp_daily_credit(consumer, days, auth=None):
     """近 N 个本地日 (UTC+8) 的逐日 Credit, 日期范围与 /v1/usage/daily 完全一致。
-    逐日按 model+provider 分组, 以当日生效目录价 × 厂商折扣计量; 某天没有任何
-    可计价分组时 credit=None (面板断线, 不补 0)。查询数 = 天 × 3, 与 by-model
+    逐日按 model+provider 分组, 以当日生效目录价 × 厂商折扣计量。
+    空日 (无任何流量) 返回 credit=0.0, 与 daily 的 token 0 对齐、折线连续;
+    有流量但没有任何可计价分组时返回 None (面板断线)。查询数 = 天 × 3, 与 by-model
     的逐日明细同源, 但不需要额外查 request_count / provider 映射。
     provider 取 VMP label (中文名, 即折扣表厂商键), 同一模型多 provider 时分别计量"""
     today0 = today_start_ts()
@@ -721,7 +723,8 @@ def vmp_daily_credit(consumer, days, auth=None):
             for model, provider, val in cells.get((ds, key), []):
                 groups.setdefault((model, provider), {})[key] = val
         credit, has = _credit_for_pairs(groups, fmt_date(ds))
-        out.append({"date": fmt_date(ds), "credit": credit if has else None})
+        # 空日 = 确定 0 Credit (与 token 0 对齐); 有流量但无价目才断线
+        out.append({"date": fmt_date(ds), "credit": credit if (has or not groups) else None})
     return out
 
 

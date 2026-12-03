@@ -98,6 +98,14 @@
     return String(Number(v.toFixed(2)));
   }
 
+  /** 刻度文字粗略像素宽（12px 字号：ASCII 约 6.5px，中文 11px），用于右轴间距自适应 */
+  function approxWidth(s) {
+    var w = 0;
+    s = String(s);
+    for (var i = 0; i < s.length; i++) w += s.charCodeAt(i) > 0xFF ? 11 : 6.5;
+    return w;
+  }
+
   function baseTooltip() {
     return {
       trigger: 'axis',
@@ -118,6 +126,7 @@
     var creditSrc = opts.credit || [];
     var labels = [], uncached = [], cached = [], rsp = [], cnt = [], credit = [];
     var hasCredit = false;
+    var maxCnt = 0;
     items.forEach(function (it, idx) {
       labels.push(it.label);
       var barStyle = it.complete === false ? { opacity: 0.45 } : undefined;
@@ -125,6 +134,7 @@
       cached.push({ value: it.cached, itemStyle: barStyle });
       rsp.push({ value: it.rsp, itemStyle: barStyle });
       cnt.push(it.cnt);
+      if (it.cnt > maxCnt) maxCnt = it.cnt;
       var cv = creditSrc[idx];
       if (typeof cv === 'number' && isFinite(cv)) {
         hasCredit = true;
@@ -135,9 +145,16 @@
     });
     var legendData = ['输入（缓存未命中）', '输入（缓存命中）', '输出 Tokens', '请求数'];
     var colors = [COLOR_UNCACHED, COLOR_CACHED, COLOR_RSP, COLOR_LINE];
+    // 第三轴（Credit）间距按请求数刻度宽度自适应：4 位数保持 42px，出现 5 位数再往外让
+    var rightOffset = Math.max(42, Math.ceil(approxWidth(fmt.abbrev(maxCnt)) + 12));
     var yAxis = [
       { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
-      { type: 'value', splitLine: { show: false }, axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } }
+      // 请求数刻度染成折线金色，与 Credit 轴（品红刻度）对称，避免两个右轴无从区分
+      {
+        type: 'value',
+        splitLine: { show: false },
+        axisLabel: { color: COLOR_LINE, formatter: function (v) { return fmt.abbrev(v); } }
+      }
     ];
     var series = [
       { name: '输入（缓存未命中）', type: 'bar', stack: 'tokens', data: uncached, barMaxWidth: 32 },
@@ -151,7 +168,7 @@
       yAxis.push({
         type: 'value',
         position: 'right',
-        offset: 42,
+        offset: rightOffset,
         splitLine: { show: false },
         axisLabel: { color: COLOR_CREDIT, formatter: creditAxisLabel }
       });
@@ -168,14 +185,20 @@
         connectNulls: false
       });
     }
+    // 图例用短名让 5 项在半宽卡片一屏放下，避免 Credit 被翻到第 2 页；tooltip 仍显示全称
+    var SHORT_LEGEND = {
+      '输入（缓存未命中）': '输入未命中',
+      '输入（缓存命中）': '输入命中',
+      '输出 Tokens': '输出'
+    };
     var legend = {
       data: legendData,
       top: 0,
-      itemGap: 14,
-      textStyle: { fontSize: 12 }
+      itemGap: 12,
+      textStyle: { fontSize: 12 },
+      formatter: function (name) { return SHORT_LEGEND[name] || name; }
     };
-    // 5 项图例在窄卡片（今日视图半宽）可能放不下，用滚动图例避免换行挤压绘图区；
-    // 无 Credit 时保持原有 plain 图例，不影响分时图
+    // 极窄屏仍放不下时保留滚动图例兜底，不挤压绘图区
     if (hasCredit) legend.type = 'scroll';
     return {
       color: colors,
@@ -198,8 +221,14 @@
         }
       }),
       legend: legend,
-      // 第三副轴偏移 42px，右侧需额外留白容纳 Credit 刻度（小数为两位，窄卡片易被裁）
-      grid: { left: 8, right: hasCredit ? 68 : 16, top: 40, bottom: 28, containLabel: true },
+      // 右侧留白随第三轴偏移自适应，容纳请求数与 Credit 两列刻度
+      grid: {
+        left: 8,
+        right: hasCredit ? Math.ceil(rightOffset) + 26 : 16,
+        top: 40,
+        bottom: 28,
+        containLabel: true
+      },
       // hideOverlap: 标签密集 (月视图 31 天/分时 24 小时) 时自动抽稀, 避免 axisLabel 互相重叠
       xAxis: { type: 'category', data: labels, axisTick: { alignWithLabel: true }, axisLabel: { hideOverlap: true } },
       yAxis: yAxis,
