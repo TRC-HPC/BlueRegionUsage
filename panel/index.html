@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="referrer" content="no-referrer">
 <title>BlueRegion Usage - 个人用量面板</title>
-<link rel="stylesheet" href="css/style.css?v=20261113b">
+<link rel="stylesheet" href="css/style.css?v=20261127c">
 <!-- ECharts CDN：jsdelivr 优先，失败时回退 unpkg（hash 无法确认故不加 integrity，避免写错） -->
 <script>
   window.__echartsFallback = function () {
@@ -113,7 +113,13 @@
       <div id="catalog-sync-note" class="rail-note hidden"></div>
       <div id="catalog-list" class="catalog-list">
         <div class="catalog-list-head">
-          <button type="button" class="cat-col" data-cat-sort="model" aria-pressed="false" title="按模型名称排序：不排序 → 正序 → 倒序">模型<span class="cat-sort-dir" aria-hidden="true">↕</span></button>
+          <div class="cat-col-model">
+            <button type="button" class="cat-col" data-cat-sort="model" aria-pressed="false" title="按模型名称排序：不排序 → 正序 → 倒序">模型<span class="cat-sort-dir" aria-hidden="true">↕</span></button>
+            <span class="cat-search-wrap">
+              <input id="cat-search" class="cat-search" type="text" placeholder="搜索模型…" aria-label="搜索模型（名称 / ID / 归属方）" autocomplete="off" spellcheck="false">
+              <button id="cat-search-clear" class="cat-search-clear hidden" type="button" aria-label="清空搜索" title="清空">✕</button>
+            </span>
+          </div>
           <button type="button" class="cat-col cat-col-credit" data-cat-sort="credit" aria-pressed="true" title="按 Credit 系数排序：不排序 → 正序 → 倒序">Credit 系数<span class="cat-sort-dir" aria-hidden="true">↑</span></button>
         </div>
         <div id="catalog-grid" class="catalog-list-body"></div>
@@ -317,12 +323,13 @@
   <p class="drawer-tip">保存到浏览器后优先级高于 config.js；config.js 含 API Key，请勿提交 git 或截图分享。</p>
 </aside>
 
-<script src="config.js"></script>
-<script src="js/config.js"></script>
-<script src="js/format.js"></script>
-<script src="js/cache.js"></script>
-<script src="js/api.js"></script>
-<script src="js/charts.js"></script>
-<script src="js/app.js"></script>
+<!-- 资源版本戳：改动 css/js 后同步更新此 v（防止浏览器沿用旧缓存导致样式/行为不生效） -->
+<script src="config.js?v=20261127c"></script>
+<script src="js/config.js?v=20261127c"></script>
+<script src="js/format.js?v=20261127c"></script>
+<script src="js/cache.js?v=20261127c"></script>
+<script src="js/api.js?v=20261127c"></script>
+<script src="js/charts.js?v=20261127c"></script>
+<script src="js/app.js?v=20261127c"></script>
 </body>
 </html>

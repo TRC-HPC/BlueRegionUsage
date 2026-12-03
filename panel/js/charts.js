@@ -281,7 +281,23 @@
   }
 
   /** 模型分布：横向条形图，Top 10，其余合并"其他"；按 total_tokens 降序 */
-  function modelBarOption(list, fmt) {
+  /** 用 canvas 量出这批模型名在该字号下的最宽像素，用于自适应 y 轴标签区：
+   *  名称短 → 标签区窄、柱子长；名称长 → 标签区宽、尽量不截断。
+   *  maxWidth 同时限制不挤压柱状绘图区（窄屏时尤其重要）。无法测量时退回 maxWidth。 */
+  function measureLabelWidth(names, fontSize, maxWidth) {
+    var w = 0;
+    try {
+      var ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = fontSize + 'px sans-serif';
+      names.forEach(function (n) { w = Math.max(w, ctx.measureText(String(n)).width); });
+      w = Math.ceil(w) + 8;   // 留一点内边距，避免贴边截断
+    } catch (e) {
+      w = maxWidth;
+    }
+    return Math.max(56, Math.min(Math.round(w), maxWidth));
+  }
+
+  function modelBarOption(list, fmt, chartWidth) {
     var sorted = list.slice().sort(function (a, b) { return b.total_tokens - a.total_tokens; });
     var top = sorted.slice(0, 10);
     var rest = sorted.slice(10);
@@ -297,6 +313,10 @@
     }
     var names = top.map(function (r) { return r.model; }).reverse();
     var values = top.map(function (r) { return r.total_tokens; }).reverse();
+    // 标签字号与标签区宽度：宽度按最长名称自适应，上限为图宽的 42%（图宽未知时按 190px 兜底）
+    var LABEL_FONT = 10.5;
+    var maxLabelW = chartWidth > 0 ? Math.max(80, Math.min(200, Math.round(chartWidth * 0.42))) : 190;
+    var labelW = measureLabelWidth(names, LABEL_FONT, maxLabelW);
     return {
       color: [COLOR_UNCACHED],
       tooltip: {
@@ -314,9 +334,17 @@
             + '<br/>请求数：' + fmt.fullNumber(d.request_count || 0);
         }
       },
-      grid: { left: 8, right: 60, top: 8, bottom: 8, containLabel: true },
+      grid: { left: 8, right: 52, top: 8, bottom: 8, containLabel: true },
       xAxis: { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
-      yAxis: { type: 'category', data: names, axisLabel: { width: 130, overflow: 'truncate' } },
+      // 模型名比 id 长：标签区按实际最长名称自适应（上限为图宽 42%，避免挤压柱状区），
+      // interval:0 保证每个模型都出标签；仍超长的由 tooltip 兜底显示全名
+      yAxis: {
+        type: 'category', data: names,
+        axisLabel: {
+          width: labelW, overflow: 'truncate', fontSize: LABEL_FONT,
+          interval: 0, margin: 8
+        }
+      },
       series: [{
         type: 'bar', data: values, barMaxWidth: 18,
         label: { show: true, position: 'right', formatter: function (p) { return fmt.abbrev(p.value); } },

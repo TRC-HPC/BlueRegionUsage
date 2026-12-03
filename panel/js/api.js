@@ -155,9 +155,39 @@
   /** 模型目录：网关在 key-auth 后注入身份，函数回显 consumer，可用作连通性探测 */
   function models(cfg) { return get(cfg, '/v1/models'); }
 
+  // /v1/models 每条记录中面板已单独映射的字段；其余字段作为「其他字段」原样透出到详情弹窗
+  var MODEL_KNOWN_KEYS = {
+    id: 1, name: 1, object: 1, created: 1, owned_by: 1,
+    credit: 1, credit_history: 1, creditHistory: 1
+  };
+
+  /**
+   * 透出接口返回的额外字段：自定义网关常加 context_length / description / pricing 等，
+   * 属于「有就用」的信息，直接丢弃太可惜。仅保留可安全以文本展示的值——
+   * 标量原样保留，对象/数组折叠成 JSON 文本（超过 400 字符不保留，避免详情弹窗被塞爆）
+   */
+  function pickModelExtras(raw) {
+    var extras = null;
+    Object.keys(raw).forEach(function (k) {
+      if (MODEL_KNOWN_KEYS[k]) return;
+      var v = raw[k];
+      if (v === null || v === undefined || v === '') return;
+      var t = typeof v;
+      if (t === 'string' || t === 'number' || t === 'boolean') {
+        (extras = extras || {})[k] = v;
+      } else if (t === 'object') {
+        try {
+          var json = JSON.stringify(v);
+          if (json && json.length <= 400) (extras = extras || {})[k] = json;
+        } catch (e) { /* 循环引用等无法序列化的值直接跳过 */ }
+      }
+    });
+    return extras;
+  }
+
   /**
    * 连接测试：调稳定的 /v1/models
-   * 成功返回 { ok:true, consumer, models:[{id, credit, creditHistory}...], modelIds:[id...] }
+   * 成功返回 { ok:true, consumer, models:[{id, name, object, created, ownedBy, credit, creditHistory, extras}...], modelIds:[id...] }
    * 403 时返回 { ok:true, restricted:true, models:[], modelIds:[] }——Key 有效仅被限制（如超量封禁），
    * 视为登录成功以放行用量查询；模型目录此时拿不到，由调用方回退本地缓存
    * 新后端 Credit 由 by-model 行级下发，models 的 credit/creditHistory 仅作旧后端回退计量用，
@@ -179,8 +209,15 @@
           }
           return {
             id: m.id,
+            // 展示名：/v1/models 的 name（OpenAI 规范扩展字段）；缺失时留空，由渲染层回退 id
+            name: (typeof m.name === 'string') ? m.name.trim() : '',
+            // 以下为详情弹窗展示用（OpenAI 兼容字段，缺了就显示「未提供」）
+            object: (typeof m.object === 'string') ? m.object : '',
+            created: (typeof m.created === 'number') ? m.created : null,
+            ownedBy: (typeof m.owned_by === 'string') ? m.owned_by : '',
             credit: (typeof m.credit === 'number') ? m.credit : null,
-            creditHistory: hist
+            creditHistory: hist,
+            extras: pickModelExtras(m)
           };
         });
         return {

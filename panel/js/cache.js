@@ -6,7 +6,7 @@
  * 并标注快照时间；正常在线时作为请求结果落库点，几乎零成本。
  *
  * 结构（按网关地址隔离，换网关自动失效）：
- *   catalog  模型目录 [{id, credit, creditHistory}]（无 TTL，长期有效；credit 仅旧计量回退用）
+ *   catalog  模型目录 [{id, name, credit, creditHistory}]（无 TTL，长期有效；credit 仅旧计量回退用）
  *   consumer 消费者 ID（无 TTL）
  *   usage    各端点响应快照 { <key>: { at, data } }（key = period:endpoint）
  *
