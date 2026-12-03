@@ -451,7 +451,10 @@ CATALOG_PRICES = {
     "glm-5.2": [{"from": "2026-07-01", "input": 8, "cached": 2, "output": 28}],
     "glm-5.3": [{"from": "2026-08-01", "input": 8, "cached": 2, "output": 28}],
     "glm-5.3-flash": [{"from": "2026-08-27", "input": 0.8, "cached": 0.23, "output": 2.8}],
+    "glm-5.4": [{"from": "2026-11-25", "input": 8, "cached": 2, "output": 28}],
     "hy3": [{"from": "2026-07-01", "input": 2, "cached": 0.8, "output": 8}],
+    "hy4": [{"from": "2026-11-19", "input": 6, "cached": 0.3, "output": 18}],
+    "hy4-flash": [{"from": "2026-11-19", "input": 0.5, "cached": 0.02, "output": 2}],
     "kimi-k2.7": [{"from": "2026-07-01", "input": 6.5, "cached": 1.3, "output": 27}],
     "kimi-k2.7-code": [{"from": "2026-07-01", "input": 6.5, "cached": 1.3, "output": 27}],
     "kimi-k3": [{"from": "2026-07-01", "input": 20, "cached": 2, "output": 100}, {"from": "2026-09-14", "input": 20, "cached": 2, "output": 100}],
@@ -460,6 +463,7 @@ CATALOG_PRICES = {
     "qwen3.7-plus": [{"from": "2026-07-01", "input": 2, "cached": 0.4, "output": 8}],
     "qwen3.8-flash": [{"from": "2026-08-01", "input": 0.8, "cached": 0.1, "output": 2.7}],
     "qwen3.8-max": [{"from": "2026-09-03", "input": 12, "cached": 1.5, "output": 36}],
+    "qwen4-max": [{"from": "2026-11-18", "input": 10, "cached": 0.5, "output": 30}],
 }
 
 
