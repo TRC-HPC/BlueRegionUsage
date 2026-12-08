@@ -441,6 +441,7 @@ CATALOG_PRICES = {
     # 按模型维度与厂商无关; 新模型上线在源表维护后重跑本脚本, 或直接增补此处
     "MiniMax-M3": [{"from": "2026-07-01", "input": 7.92, "cached": 1.58, "output": 31.7}],
     "MiniMax-M3.1-Flash": [{"from": "2026-11-09", "input": 1, "cached": 0.1, "output": 4}],
+    "MiniMax-M4": [{"from": "2026-12-08", "input": 5, "cached": 0.3, "output": 20}],
     "deepseek-v4-flash": [{"from": "2026-07-01", "input": 3, "cached": 0.1, "output": 9}],
     "deepseek-v4-flash-0731": [{"from": "2026-07-01", "input": 2, "cached": 0.04, "output": 8}],
     "deepseek-v4-pro": [{"from": "2026-07-01", "input": 9, "cached": 0.3, "output": 27}],
