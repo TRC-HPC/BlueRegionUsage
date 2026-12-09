@@ -1,30 +1,30 @@
 /**
- * ECharts 封装：初始化、深浅主题、resize、销毁重建
- * 深色用 ECharts 内置 dark 主题；主题切换时 dispose 后重新 init
+ * ECharts wrapper: init, light/dark themes, resize, destroy and rebuild
+ * Dark uses ECharts' built-in dark theme; on theme switch, dispose and then init again
  */
 (function () {
   'use strict';
 
   var instances = {}; // name -> echarts instance
-  var observers = {}; // name -> ResizeObserver（容器尺寸变化时自动 resize，如切周期 grid 重排）
+  var observers = {}; // name -> ResizeObserver (auto-resize when the container size changes, e.g. grid reflow on a period switch)
 
   function isDark() {
     return document.documentElement.getAttribute('data-theme') === 'dark';
   }
 
   /**
-   * 获取图表实例：已存在则复用（仅 setOption 数据过渡，无重复入场动画），
-   * 不存在才 init 创建。主题切换时由 disposeAll 清空后走创建路径。
+   * Get a chart instance: reuse it if it exists (only a setOption data transition, no repeated entry animation),
+   * init and create only if it does not exist. On a theme switch, disposeAll clears everything first and the create path is taken.
    */
   function init(name, el) {
     if (!el) return null;
     if (instances[name] && !instances[name].isDisposed()) return instances[name];
     var chart = window.echarts.init(el, isDark() ? 'dark' : null, { renderer: 'canvas' });
     instances[name] = chart;
-    // 容器尺寸变化（切周期 grid 通铺/窗口缩放/卡片显隐）时自动 resize 画布
+    // auto-resize the canvas when the container size changes (grid full-width on a period switch / window resize / card show-hide)
     if (window.ResizeObserver && !observers[name]) {
       observers[name] = new ResizeObserver(function () {
-        // 隐藏卡片（display:none，如非今日周期的分时卡）尺寸归 0，跳过避免 0×0 resize
+        // a hidden card (display:none, e.g. the hourly card on non-today periods) has size 0; skip to avoid a 0x0 resize
         if (el.clientWidth > 0 && instances[name] && !instances[name].isDisposed()) instances[name].resize();
       });
       observers[name].observe(el);
@@ -32,7 +32,7 @@
     return chart;
   }
 
-  /** 更新数据：首次渲染播入场动画；复用实例的更新（缓存预载 → 网络覆盖）关动画瞬时完成 */
+  /** Update data: play the entry animation on first render; updates of a reused instance (cache preload -> network overwrite) turn animation off and finish instantly */
   function setOption(name, el, option) {
     var chart = init(name, el);
     if (!chart) return;
@@ -40,8 +40,8 @@
       chart.__rendered = true;
       chart.setOption(option);
     } else {
-      // replaceMerge: 数据降级时（如旧后端无 daily/hourly-credit）新 option 少一条 Credit
-      // series/副轴/图例项，默认 merge 会把旧组件留在图上，必须按组件类型整体替换
+      // replaceMerge: when data degrades (e.g. an old backend without daily/hourly-credit) the new option lacks one Credit
+      // series/secondary axis/legend entry, and the default merge would leave the old components on the chart, so they must be replaced wholesale by component type
       chart.setOption(Object.assign({ animation: false }, option), {
         lazyUpdate: true,
         replaceMerge: ['series', 'yAxis', 'legend']
@@ -60,7 +60,7 @@
     }
   }
 
-  /** 销毁全部图表（主题切换时调用） */
+  /** Destroy all charts (called on theme switch) */
   function disposeAll() {
     Object.keys(instances).forEach(dispose);
   }
@@ -70,27 +70,27 @@
       var inst = instances[k];
       if (!inst || inst.isDisposed()) return;
       var dom = inst.getDom();
-      if (dom && dom.clientWidth === 0) return; // 隐藏卡片跳过
+      if (dom && dom.clientWidth === 0) return; // skip hidden cards
       inst.resize();
     });
   }
 
-  // 窗口尺寸变化时统一 resize（防抖）
+  // Resize uniformly when the window size changes (debounced)
   var resizeTimer = null;
   window.addEventListener('resize', function () {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(resizeAll, 150);
   });
 
-  // ---- 公共配色（两套主题下都清晰可读）----
-  var COLOR_UNCACHED = '#4c9aff';  // 输入·缓存未命中
-  var COLOR_CACHED = '#9254de';    // 输入·缓存命中
-  var COLOR_RSP = '#36cfc9';       // 输出 tokens
-  var COLOR_LINE = '#f7b500';      // 请求数折线
-  var COLOR_CREDIT = '#eb2f96';    // 每日 Credit 折线（品红，与请求数金色区分）
+  // ---- Shared colors (clearly readable in both themes) ----
+  var COLOR_UNCACHED = '#4c9aff';  // input · cache miss
+  var COLOR_CACHED = '#9254de';    // input · cache hit
+  var COLOR_RSP = '#36cfc9';       // output tokens
+  var COLOR_LINE = '#f7b500';      // request-count line
+  var COLOR_CREDIT = '#eb2f96';    // daily Credit line (magenta, distinct from the gold request-count line)
   var PALETTE = ['#4c9aff', '#36cfc9', '#f7b500', '#ff7a45', '#9254de', '#73d13d', '#ff85c0', '#40a9ff'];
 
-  /** Credit 副轴刻度：小值保留两位小数并去掉尾零，大值收成 k，避免坐标轴标签过宽 */
+  /** Credit secondary-axis ticks: small values keep two decimals with trailing zeros stripped, large values collapse to k, to avoid overly wide axis labels */
   function creditAxisLabel(v) {
     if (v === null || v === undefined || !isFinite(Number(v))) return '';
     v = Number(v);
@@ -98,7 +98,7 @@
     return String(Number(v.toFixed(2)));
   }
 
-  /** 刻度文字粗略像素宽（12px 字号：ASCII 约 6.5px，中文 11px），用于右轴间距自适应 */
+  /** Rough pixel width of tick text (12px font: ASCII about 6.5px, CJK 11px), used to adapt the right-axis spacing */
   function approxWidth(s) {
     var w = 0;
     s = String(s);
@@ -116,10 +116,10 @@
   }
 
   /**
-   * token 三类堆叠柱 + 请求数折线（副轴）的通用 option
+   * Common option for the token three-category stacked bars + the request-count line (secondary axis)
    * items: [{ label, tipTitle, uncached, cached, rsp, cnt, complete }]
-   * opts.credit: 与 items 等长的每日 Credit 数组（仅趋势图传入，分时图不传；无值用 null 断线）
-   * 未完结桶（complete=false）柱子降透明度
+   * opts.credit: a daily Credit array of equal length to items (passed only for the trend chart, not the hourly chart; use null for no value to break the line)
+   * Incomplete buckets (complete=false) get reduced bar opacity
    */
   function stackOption(items, fmt, opts) {
     opts = opts || {};
@@ -143,13 +143,13 @@
         credit.push(null);
       }
     });
-    var legendData = ['输入（缓存未命中）', '输入（缓存命中）', '输出 Tokens', '请求数'];
+    var legendData = ['Input (cache miss)', 'Input (cache hit)', 'Output Tokens', 'Requests'];
     var colors = [COLOR_UNCACHED, COLOR_CACHED, COLOR_RSP, COLOR_LINE];
-    // 第三轴（Credit）间距按请求数刻度宽度自适应：4 位数保持 42px，出现 5 位数再往外让
+    // the third axis (Credit) spacing adapts to the request-count tick width: 4 digits keep 42px, and when 5 digits appear it moves outward
     var rightOffset = Math.max(42, Math.ceil(approxWidth(fmt.abbrev(maxCnt)) + 12));
     var yAxis = [
       { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
-      // 请求数刻度染成折线金色，与 Credit 轴（品红刻度）对称，避免两个右轴无从区分
+      // color the request-count ticks the gold of the line, symmetric with the Credit axis (magenta ticks), so the two right axes can be told apart
       {
         type: 'value',
         splitLine: { show: false },
@@ -157,10 +157,10 @@
       }
     ];
     var series = [
-      { name: '输入（缓存未命中）', type: 'bar', stack: 'tokens', data: uncached, barMaxWidth: 32 },
-      { name: '输入（缓存命中）', type: 'bar', stack: 'tokens', data: cached, barMaxWidth: 32 },
-      { name: '输出 Tokens', type: 'bar', stack: 'tokens', data: rsp, barMaxWidth: 32 },
-      { name: '请求数', type: 'line', yAxisIndex: 1, data: cnt, smooth: true, symbolSize: 6, lineStyle: { width: 2 } }
+      { name: 'Input (cache miss)', type: 'bar', stack: 'tokens', data: uncached, barMaxWidth: 32 },
+      { name: 'Input (cache hit)', type: 'bar', stack: 'tokens', data: cached, barMaxWidth: 32 },
+      { name: 'Output Tokens', type: 'bar', stack: 'tokens', data: rsp, barMaxWidth: 32 },
+      { name: 'Requests', type: 'line', yAxisIndex: 1, data: cnt, smooth: true, symbolSize: 6, lineStyle: { width: 2 } }
     ];
     if (hasCredit) {
       legendData.push('Credit');
@@ -181,15 +181,15 @@
         symbolSize: 6,
         lineStyle: { width: 2.5 },
         itemStyle: { color: COLOR_CREDIT },
-        // 非本月日期 / 当日无生效价目时保持断点，不能画成 0
+        // dates outside this month / days with no effective price keep a break, they must not be drawn as 0
         connectNulls: false
       });
     }
-    // 图例用短名让 5 项在半宽卡片一屏放下，避免 Credit 被翻到第 2 页；tooltip 仍显示全称
+    // the legend uses short names so the 5 items fit on one screen in a half-width card, keeping Credit from wrapping onto page 2; the tooltip still shows the full names
     var SHORT_LEGEND = {
-      '输入（缓存未命中）': '输入未命中',
-      '输入（缓存命中）': '输入命中',
-      '输出 Tokens': '输出'
+      'Input (cache miss)': 'Miss',
+      'Input (cache hit)': 'Hit',
+      'Output Tokens': 'Output'
     };
     var legend = {
       data: legendData,
@@ -198,7 +198,7 @@
       textStyle: { fontSize: 12 },
       formatter: function (name) { return SHORT_LEGEND[name] || name; }
     };
-    // 极窄屏仍放不下时保留滚动图例兜底，不挤压绘图区
+    // when it still does not fit on very narrow screens, keep a scrolling legend as a fallback, without squeezing the plot area
     if (hasCredit) legend.type = 'scroll';
     return {
       color: colors,
@@ -206,22 +206,22 @@
         formatter: function (params) {
           var idx = params[0].dataIndex;
           var it = items[idx];
-          var html = it.tipTitle + (it.complete === false ? '（进行中）' : '') + '<br/>';
+          var html = it.tipTitle + (it.complete === false ? ' (in progress)' : '') + '<br/>';
           params.forEach(function (p) {
             var isCredit = p.seriesName === 'Credit';
             var text = isCredit
               ? (p.value === null || p.value === undefined ? '--' : fmt.credit(p.value))
               : fmt.fullNumber(p.value);
-            html += p.marker + p.seriesName + '：' + text + '<br/>';
+            html += p.marker + p.seriesName + ': ' + text + '<br/>';
           });
           var totalIn = it.uncached + it.cached;
-          html += '输入合计：' + fmt.fullNumber(totalIn)
-            + '（缓存命中 ' + fmt.hitRate(totalIn > 0 ? it.cached / totalIn : null) + '）';
+          html += 'Total input: ' + fmt.fullNumber(totalIn)
+            + ' (cache hit ' + fmt.hitRate(totalIn > 0 ? it.cached / totalIn : null) + ')';
           return html;
         }
       }),
       legend: legend,
-      // 右侧留白随第三轴偏移自适应，容纳请求数与 Credit 两列刻度
+      // the right margin adapts to the third axis offset, holding both the request-count and the Credit tick columns
       grid: {
         left: 8,
         right: hasCredit ? Math.ceil(rightOffset) + 26 : 16,
@@ -229,7 +229,7 @@
         bottom: 28,
         containLabel: true
       },
-      // hideOverlap: 标签密集 (月视图 31 天/分时 24 小时) 时自动抽稀, 避免 axisLabel 互相重叠
+      // hideOverlap: automatically thin out labels when they are dense (31 days in the month view / 24 hours in the hourly view), so axisLabel entries do not overlap
       xAxis: { type: 'category', data: labels, axisTick: { alignWithLabel: true }, axisLabel: { hideOverlap: true } },
       yAxis: yAxis,
       series: series
@@ -237,9 +237,9 @@
   }
 
   /**
-   * 每日用量趋势：输入拆分为 缓存未命中/缓存命中（OpenAI 规范 req 含命中），
-   * 与输出三类堆叠 + 请求数折线；creditByDate（date -> Credit）非空时叠加每日 Credit 折线。
-   * Credit 仅覆盖当前自然月（1 日至今），趋势窗口超出本月的日期留空断线。
+   * Daily usage trend: input is split into cache miss/cache hit (OpenAI convention: req includes hits),
+   * stacked with output in three categories + the request-count line; when creditByDate (date -> Credit) is non-empty a daily Credit line is overlaid.
+   * Credit covers only the current calendar month (1st to today); dates in the trend window beyond this month are left blank with a broken line.
    */
   function trendOption(rows, fmt, creditByDate) {
     var items = rows.map(function (r) {
@@ -260,7 +260,7 @@
     return stackOption(items, fmt, { credit: credit });
   }
 
-  /** 今日分时：整点小时桶，当前未完结小时降透明度；creditByTs（ts -> Credit）非空时叠加逐时 Credit */
+  /** Hourly today: whole-hour buckets, the current incomplete hour gets reduced opacity; when creditByTs (ts -> Credit) is non-empty the hourly Credit is overlaid */
   function hourlyOption(rows, fmt, creditByTs) {
     var items = rows.map(function (r) {
       var cached = r.cached_tokens || 0;
@@ -280,17 +280,17 @@
     return stackOption(items, fmt, { credit: credit });
   }
 
-  /** 模型分布：横向条形图，Top 10，其余合并"其他"；按 total_tokens 降序 */
-  /** 用 canvas 量出这批模型名在该字号下的最宽像素，用于自适应 y 轴标签区：
-   *  名称短 → 标签区窄、柱子长；名称长 → 标签区宽、尽量不截断。
-   *  maxWidth 同时限制不挤压柱状绘图区（窄屏时尤其重要）。无法测量时退回 maxWidth。 */
+  /** Model distribution: horizontal bar chart, Top 10, the rest merged into "Other"; sorted by total_tokens descending */
+  /** Use canvas to measure the widest pixel width of this batch of model names at that font size, to adapt the y-axis label area:
+   *  short names -> narrow label area, long bars; long names -> wide label area, truncating as little as possible.
+   *  maxWidth also limits it so the bar plot area is not squeezed (especially important on narrow screens). Falls back to maxWidth when it cannot be measured. */
   function measureLabelWidth(names, fontSize, maxWidth) {
     var w = 0;
     try {
       var ctx = document.createElement('canvas').getContext('2d');
       ctx.font = fontSize + 'px sans-serif';
       names.forEach(function (n) { w = Math.max(w, ctx.measureText(String(n)).width); });
-      w = Math.ceil(w) + 8;   // 留一点内边距，避免贴边截断
+      w = Math.ceil(w) + 8;   // leave a little padding to avoid truncation at the edge
     } catch (e) {
       w = maxWidth;
     }
@@ -303,7 +303,7 @@
     var rest = sorted.slice(10);
     if (rest.length) {
       top.push({
-        model: '其他（' + rest.length + ' 个模型）',
+        model: 'Other (' + rest.length + ' models)',
         total_tokens: rest.reduce(function (s, r) { return s + r.total_tokens; }, 0),
         req_tokens: rest.reduce(function (s, r) { return s + (r.req_tokens || 0); }, 0),
         rsp_tokens: rest.reduce(function (s, r) { return s + (r.rsp_tokens || 0); }, 0),
@@ -313,7 +313,7 @@
     }
     var names = top.map(function (r) { return r.model; }).reverse();
     var values = top.map(function (r) { return r.total_tokens; }).reverse();
-    // 标签字号与标签区宽度：宽度按最长名称自适应，上限为图宽的 42%（图宽未知时按 190px 兜底）
+    // label font size and label area width: the width adapts to the longest name, capped at 42% of the chart width (falls back to 190px when the chart width is unknown)
     var LABEL_FONT = 10.5;
     var maxLabelW = chartWidth > 0 ? Math.max(80, Math.min(200, Math.round(chartWidth * 0.42))) : 190;
     var labelW = measureLabelWidth(names, LABEL_FONT, maxLabelW);
@@ -328,16 +328,16 @@
           var d = top[top.length - 1 - p.dataIndex];
           var cached = d.cached_tokens || 0;
           return p.name
-            + '<br/>输入（缓存未命中）：' + fmt.fullNumber(Math.max((d.req_tokens || 0) - cached, 0))
-            + '<br/>输入（缓存命中）：' + fmt.fullNumber(cached)
-            + '<br/>输出：' + fmt.fullNumber(d.rsp_tokens || 0)
-            + '<br/>请求数：' + fmt.fullNumber(d.request_count || 0);
+            + '<br/>Input (cache miss): ' + fmt.fullNumber(Math.max((d.req_tokens || 0) - cached, 0))
+            + '<br/>Input (cache hit): ' + fmt.fullNumber(cached)
+            + '<br/>Output: ' + fmt.fullNumber(d.rsp_tokens || 0)
+            + '<br/>Requests: ' + fmt.fullNumber(d.request_count || 0);
         }
       },
       grid: { left: 8, right: 52, top: 8, bottom: 8, containLabel: true },
       xAxis: { type: 'value', axisLabel: { formatter: function (v) { return fmt.abbrev(v); } } },
-      // 模型名比 id 长：标签区按实际最长名称自适应（上限为图宽 42%，避免挤压柱状区），
-      // interval:0 保证每个模型都出标签；仍超长的由 tooltip 兜底显示全名
+      // names are longer than ids: the label area adapts to the actual longest name (capped at 42% of the chart width, to avoid squeezing the bar area),
+      // interval:0 guarantees every model gets a label; those still too long are shown in full by the tooltip as a fallback
       yAxis: {
         type: 'category', data: names,
         axisLabel: {
@@ -353,7 +353,7 @@
     };
   }
 
-  /** 供应商分布：环形图，中心显示总请求数 */
+  /** Provider distribution: donut chart, with the total request count in the center */
   function providerDonutOption(list, fmt) {
     var totalReq = list.reduce(function (s, r) { return s + (r.request_count || 0); }, 0);
     var data = list.map(function (r) {
@@ -368,15 +368,15 @@
         textStyle: { color: isDark() ? '#e8e8e8' : '#333', fontSize: 12 },
         formatter: function (p) {
           var d = p.data;
-          return d.name + '<br/>Tokens：' + fmt.fullNumber(d.value)
-            + '<br/>请求数：' + fmt.fullNumber(d.requestCount)
-            + '<br/>占比：' + fmt.hitRate(d.share);
+          return d.name + '<br/>Tokens: ' + fmt.fullNumber(d.value)
+            + '<br/>Requests: ' + fmt.fullNumber(d.requestCount)
+            + '<br/>Share: ' + fmt.hitRate(d.share);
         }
       },
       legend: { bottom: 0, type: 'scroll' },
       title: {
         text: fmt.fullNumber(totalReq),
-        subtext: '总请求数',
+        subtext: 'Total requests',
         left: 'center', top: '38%',
         textStyle: { fontSize: 20, fontWeight: 600, color: isDark() ? '#e8e8e8' : '#222' },
         subtextStyle: { fontSize: 12, color: isDark() ? '#999' : '#888' }

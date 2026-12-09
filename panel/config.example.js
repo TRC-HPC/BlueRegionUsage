@@ -1,35 +1,35 @@
 ﻿/**
- * BlueRegion Usage 面板配置模板（示例）
+ * BlueRegion Usage panel config template (example)
  * ===============================================================
- * 使用方法：复制本文件为 config.js，按需修改下方配置项。
- * !! 注意：config.js 会包含你的 API Key，请勿提交 git / 请勿截图分享 !!
- * 优先级：浏览器 localStorage 中保存的配置 > config.js。
+ * How to use: copy this file to config.js and edit the options below as needed.
+ * !! Note: config.js will contain your API Key; do not commit it to git / do not share screenshots of it !!
+ * Priority: config saved in the browser's localStorage > config.js.
  */
 
 window.APP_CONFIG = {
-  // 网关地址（必填）：BlueRegion API 网关基础地址，必须是合法 http(s) URL
-  // 示例：'https://gateway.example.com'；本地联调可用 'http://localhost:8765'
+  // Gateway URL (required): the base URL of the BlueRegion API gateway, must be a valid http(s) URL
+  // Example: 'https://gateway.example.com'; for local integration you can use 'http://localhost:8765'
   gatewayBaseUrl: 'http://localhost:8765',
 
-  // API Key（必填）：网关签发的个人 Key，请求时以 Bearer 方式携带
+  // API Key (required): the personal Key issued by the gateway, carried as a Bearer token in requests
   apiKey: 'api-key-xxxxxxxx',
 
-  // 趋势图天数（1-15，默认 14）：仅"今日"周期下，趋势图回看的天数
+  // Trend chart days (1-15, default 14): only on the "Today" tab, the number of days the trend chart looks back
   trendDays: 14,
 
-  // 主题：auto（跟随系统）| light（浅色）| dark（深色），默认 auto
+  // Theme: auto (follow system) | light | dark, default auto
   theme: 'auto',
 
-  // 大数字缩写风格：wan（万 / 亿，默认）| intl（K / M / B）
+  // Large-number abbreviation style: wan (wan = 10^4 / yi = 10^8, default) | intl (K / M / B)
   numberStyle: 'wan',
 
-  // 每日 Credit 限额（可选）：今日用量超出该值，Credit 卡红字提示「已超出」。
-  // 留空（null）表示不限；可在网页首次登录或「配置限额」中填写，例如 100。
+  // Daily Credit limit (optional): when today's usage exceeds this value, the Credit card shows a red "exceeded" notice.
+  // Leave empty (null) for no limit; it can be entered on the web page at first login or in "Configure limits", e.g. 100.
   dailyCreditLimit: null,
 
-  // 每周 Credit 限额（可选）：本周用量对应额度。
+  // Weekly Credit limit (optional): the quota for this week's usage.
   weeklyCreditLimit: null,
 
-  // 每月 Credit 限额（可选）：本月用量对应额度，同时用于「本月进度条」的月均 pacing，例如 3000。
+  // Monthly Credit limit (optional): the quota for this month's usage, also used for the monthly average pacing of the "this month progress bar", e.g. 3000.
   monthlyCreditLimit: null
 };

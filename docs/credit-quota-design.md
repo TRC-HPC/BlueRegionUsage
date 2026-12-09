@@ -1,178 +1,178 @@
-# Credit 限额与月度 pacing 进度条 设计文档
+# Credit Limits and the Monthly Pacing Progress Bar: Design Document
 
-## 1. 背景与目标
+## 1. Background and goals
 
-现有 BlueRegion Usage 面板以「估算 Credit 用量」为核心指标，但没有限额观念。本次迭代新增两个诉求：
+The existing BlueRegion Usage panel centers on the "estimated Credit usage" metric but has no notion of limits. This iteration adds the following requirements:
 
-1. 为每日 / 每周 / 每月 Credit 用量配置**独立限额**（`dailyCreditLimit` / `weeklyCreditLimit` / `monthlyCreditLimit`）。
-2. 在「Credit 用量（估算）」卡片上，按当前分页（今日 / 本周 / 本月）展示**离对应限额还差多少**：未超绿色、超出红色。
-3. 新增一条**横置进度条**，以「月限额」为满格刻度：实心 = 已用占月限额比例，竖线 = 匀速基准（按匀速今天应花到的位置），并按当前日均速度给出**月底用量预估**；高出基准的一段橙色、预计超限橙色提示、已超月限额橙色闪烁。
+1. Configure **independent limits** for daily / weekly / monthly Credit usage (`dailyCreditLimit` / `weeklyCreditLimit` / `monthlyCreditLimit`).
+2. On the "Credit usage (estimated)" card, show **how far you are from the corresponding limit** for the current tab (today / this week / this month): green when under, red when over.
+3. Add a **horizontal progress bar** with the "monthly limit" as the full scale: solid fill = share of the monthly limit used, vertical line = the even-pace baseline (where you should have spent to by today at an even pace), and give a **month-end usage projection** at the current daily average; the part above the baseline is orange, a projected overrun gets an orange notice, and an actual overrun of the monthly limit flashes orange.
 
-## 2. 现状分析（代码逻辑）
+## 2. Current state analysis (code logic)
 
-### 2.1 面板架构
+### 2.1 Panel architecture
 
-`panel/` 是零构建静态页：`index.html` + 原生 JS。无打包、无框架，各 JS 以 IIFE 挂载到全局 `window.BRU.*`：
+`panel/` is a zero-build static page: `index.html` + vanilla JS. No bundler, no framework; each JS file is mounted into the global `window.BRU.*` as an IIFE:
 
-- `js/config.js`：配置读取 / 校验 / localStorage 覆盖（优先级 localStorage > `config.js` → `DEFAULTS`）。
-- `js/api.js`：`fetch` 封装 + 业务接口（`summary` / `daily` / `hourly` / `byModel` / `byProvider` / `performance` / `models`）。
-- `js/app.js`：视图切换、取数编排（`fetchAll` / `loadAll`）、KPI 与图表渲染。
-- `js/format.js`：数字 / 百分比 / Credit 格式化（`F.credit`）。
-- `js/charts.js`：ECharts 封装。
+- `js/config.js`: config reading / validation / localStorage override (priority localStorage > `config.js` → `DEFAULTS`).
+- `js/api.js`: `fetch` wrapper + business endpoints (`summary` / `daily` / `hourly` / `byModel` / `byProvider` / `performance` / `models`).
+- `js/app.js`: view switching, data-fetch orchestration (`fetchAll` / `loadAll`), KPI and chart rendering.
+- `js/format.js`: number / percentage / Credit formatting (`F.credit`).
+- `js/charts.js`: the ECharts wrapper.
 
-### 2.2 Credit 计算链路
+### 2.2 Credit calculation chain
 
-- Credit 为**服务端计量值**：`by-model` 每行携带 `credit`（窗口用量），由 ops 函数逐日分段计算（每日 未命中×目录价input + 命中×目录价cached + 输出×目录价output × 厂商折扣，÷ 1e6 求和，目录价与折扣各自按当日生效值分段）；目录价为公开的 `CATALOG_PRICES`（代码内置），厂商折扣为 git-ignored 的 `discount.json`（商务敏感），折扣/折后单价不出服务端，面板只接收算好的数值；厂商归属取 VMP provider label。同一行的 `daily[]` 逐日明细还携带该日 `credit`（该日无生效价目/折扣为 `null`，旧后端无该字段），供趋势图叠加每日 Credit 折线。
-- 面板 `modelCreditUsage(r)`（`app.js`）三级回退：行级 `credit` 直读 → 旧后端（行无 credit 但有 `daily` 明细）Σ 逐日 total_tokens × 当日生效系数（系数来自 `/v1/models` 的 `credit` / `credit_history`，即 `state.creditMap` / `state.creditHistMap`）→ 窗口总量 × 当前系数 → 均无返回 `null`（展示 `--`）。
-- 「Credit 用量」卡片 `#kpi-credit` 由 `renderCreditKpi(list)` 渲染，列表为当前分页窗口的 `by-model` 数据。
+- Credit is a **server-side metered value**: each `by-model` row carries `credit` (the window usage), computed by the ops function in per-day segments (each day: miss × catalog price input + hit × catalog price cached + output × catalog price output, × vendor discount, ÷ 1e6, summed, with the catalog price and the discount each segmented by their value in effect that day); the catalog price is the public `CATALOG_PRICES` (built into the code), and the vendor discount is the git-ignored `discount.json` (commercially sensitive); discounts / discounted unit prices never leave the server and the panel only receives the computed values; vendor attribution comes from the VMP provider label. The per-day `daily[]` details of the same row also carry that day's `credit` (`null` when the day has no effective price/discount; the field is absent on old backends), for the trend chart to overlay the daily Credit line.
+- The panel's `modelCreditUsage(r)` (`app.js`) has a three-level fallback: read the row-level `credit` directly → on an old backend (the row has no credit but has `daily` details) Σ per-day total_tokens × that day's effective coefficient (coefficients come from `credit` / `credit_history` of `/v1/models`, i.e. `state.creditMap` / `state.creditHistMap`) → window total × current coefficient → return `null` if none apply (shown as `--`).
+- The "Credit usage" card `#kpi-credit` is rendered by `renderCreditKpi(list)`, where the list is the `by-model` data of the current tab's window.
 
-### 2.3 分页（今日 / 本周 / 本月）
+### 2.3 Tabs (today / this week / this month)
 
-- `state.period` 驱动，切换后 `loadAll()` 重新取数。
-- `periodParams(key)` 计算 `window`（`today`/`week`/`month`）与 `days`/`hours`。
-- `summary(window)` 返回窗口合计 + 环比 `compare`；`by-model(window)` 返回当前窗口按模型拆分。
+- Driven by `state.period`; after switching, `loadAll()` fetches data again.
+- `periodParams(key)` computes `window` (`today`/`week`/`month`) and `days`/`hours`.
+- `summary(window)` returns the window total + the period-over-period `compare`; `by-model(window)` returns the current window split by model.
 
-### 2.4 配置体系
+### 2.4 Configuration system
 
-- `panel/config.example.js` → `window.APP_CONFIG`，字段：`gatewayBaseUrl`、`apiKey`、`trendDays`、`theme`、`numberStyle`。
-- `panel/js/config.js` 的 `DEFAULTS` / `keys` / `validate` / `load` 决定字段生效与校验；设置抽屉可编辑并写入 localStorage（`saveLocal`）。
+- `panel/config.example.js` → `window.APP_CONFIG`, fields: `gatewayBaseUrl`, `apiKey`, `trendDays`, `theme`, `numberStyle`.
+- `DEFAULTS` / `keys` / `validate` / `load` of `panel/js/config.js` decide which fields take effect and how they are validated; the settings drawer can edit them and write to localStorage (`saveLocal`).
 
-关键点：**月视图数据与 Credit 系数在非「本月」分页时并不在当前取数结果中**，月度进度条需要额外取一次本月窗口的 `by-model`。
+Key point: **the monthly view data and the Credit coefficients are not in the current fetch result when the tab is not "This month"**, so the monthly progress bar needs one extra fetch of `by-model` for the month window.
 
-## 3. 需求拆解
+## 3. Requirements breakdown
 
-| # | 需求 | 触发维度 | 展示位置 |
+| # | Requirement | Trigger dimension | Where shown |
 |---|------|----------|----------|
-| 1 | 三类限额配置 | config.js / localStorage | `config.example.js` + 首次登录页 + 进度条卡片「配置限额」菜单 + 设置抽屉 |
-| 2 | 剩余额度提示（差额 + 绿/红）与 `/限额` 小字 | 跟随分页 | Credit KPI 卡片子行 |
-| 3 | 月 pacing 进度条（百分比 + 淡黄/橙色闪烁） | 恒为「本月」 | 独立卡片 |
+| 1 | Configuration of the three limits | config.js / localStorage | `config.example.js` + first-login page + the "Configure limits" menu of the progress-bar card + settings drawer |
+| 2 | Remaining-quota hint (gap + green/red) and the small `/limit` text | follows the tab | Credit KPI card sub-row |
+| 3 | Monthly pacing progress bar (percentage + light yellow/orange flashing) | always "this month" | standalone card |
 
-## 4. 方案设计
+## 4. Solution design
 
-### 4.1 配置扩展
+### 4.1 Configuration extension
 
-- `config.example.js` / `DEFAULTS` / `load` 的 `keys` 增加三个字段，均**可选、独立**：
+- `config.example.js` / `DEFAULTS` / the `keys` of `load` gain three fields, all **optional and independent**:
 
 ```js
-dailyCreditLimit   // number|null 每日 Credit 限额
-weeklyCreditLimit  // number|null 每周 Credit 限额
-monthlyCreditLimit // number|null 每月 Credit 限额
+dailyCreditLimit   // number|null daily Credit limit
+weeklyCreditLimit  // number|null weekly Credit limit
+monthlyCreditLimit // number|null monthly Credit limit
 ```
 
-- `validate` 增加校验：为空（`''` / `null` / `undefined`）表示未配置；否则必须是非负数字。
-- **首次登录（onboarding）**新增三个 number 输入框，随 `gatewayBaseUrl`/`apiKey` 一起写入 `cfg` 并（确认后）`saveLocal`。
-- **进度条卡片**内新增「配置限额」小按钮，展开三段内联输入，保存时经 `applyLimits` 只更新限额字段（合并已有 localStorage，不覆盖 `gatewayBaseUrl`/`apiKey`）。
-- 设置抽屉新增三个 number 输入框，`drawerCollect` 收集并 `saveLocal`；`state.cfg` 统一以 `toNum()` 归一化（非法/空 → `null`）。
-- `config.example.js` 示例默认 `null`（纯模板，避免用户未配置时被示例值误限）。
-- 语义约定：**留空 = 不启用该维度限额**（卡片显示 `--` 且不显示差额/进度）。
+- `validate` gains a check: empty (`''` / `null` / `undefined`) means not configured; otherwise it must be a non-negative number.
+- **First login (onboarding)** gains three number inputs, written into `cfg` together with `gatewayBaseUrl`/`apiKey` and (after confirmation) `saveLocal`.
+- The **progress-bar card** gains a small "Configure limits" button that expands three inline inputs; on save, `applyLimits` updates only the limit fields (merging the existing localStorage without overwriting `gatewayBaseUrl`/`apiKey`).
+- The settings drawer gains three number inputs, collected by `drawerCollect` and saved with `saveLocal`; `state.cfg` is uniformly normalized with `toNum()` (invalid/empty → `null`).
+- The `config.example.js` example defaults to `null` (a pure template, so users who have not configured anything are not limited by example values by mistake).
+- Convention: **empty = that dimension's limit is not enabled** (the card shows `--` and no gap/progress).
 
-### 4.2 Credit 卡片剩余额度子行（需求 2）
+### 4.2 Remaining-quota sub-row of the Credit card (requirement 2)
 
-- `#kpi-credit` 下方新增 `#kpi-credit-remain` 子行。
-- 计算：`limit = periodLimit()`（按 `state.period` 取对应字段）；`used = sumCredit(list)`（当前分页窗口 Credit 用量）。
-- 文案与配色：
+- A `#kpi-credit-remain` sub-row is added below `#kpi-credit`.
+- Computation: `limit = periodLimit()` (takes the corresponding field by `state.period`); `used = sumCredit(list)` (the Credit usage of the current tab's window).
+- Wording and colors:
 
-| 状态 | 文案 | class | 颜色 |
+| State | Wording | class | Color |
 |------|------|-------|------|
-| 未超（`used < limit`） | `离{每日|每周|每月}限额还差 {diff}` | `kpi-remain-ok` | 绿 `#2ea043` |
-| 恰达（`used == limit`） | `离…还差 0.00` | `kpi-remain-ok` | 绿 |
-| 超限（`used > limit`） | `已超出…限额 {diff}` | `kpi-remain-over` | 红 `var(--danger)` |
-| 未配限额 / 无系数 | 空 | `kpi-remain` | — |
+| Under (`used < limit`) | `{Daily|Weekly|Monthly} limit: {diff} left` | `kpi-remain-ok` | green `#2ea043` |
+| Exactly reached (`used == limit`) | `... 0.00 left` | `kpi-remain-ok` | green |
+| Over (`used > limit`) | `Over the … limit by {diff}` | `kpi-remain-over` | red `var(--danger)` |
+| No limit configured / no coefficient | empty | `kpi-remain` | — |
 
-- 与现有 `KPI_IDS`/`setKpiState` 生命周期一致：loading/error 时清空子行。
-- 用量数值右侧附加小字 `/限额`（如 `82.59 /500`），限额用紧凑格式（整数不带小数，如 `500` 而非 `500.00`）；今日/本周/本月各自取对应限额。
+- Consistent with the existing `KPI_IDS`/`setKpiState` lifecycle: the sub-row is cleared on loading/error.
+- A small `/limit` text is appended to the right of the usage value (e.g. `82.59 /500`), with the limit in compact format (integers without decimals, such as `500` rather than `500.00`); today/this week/this month each take their corresponding limit.
 
-### 4.3 本月 Credit 消耗速度（需求 3，独立于分页）
+### 4.3 This month's Credit burn rate (requirement 3, independent of the tab)
 
-- 新增卡片 `#card-quota`，位于 KPI 网格之后、图表网格之前，恒展示「本月」维度。
-- 口径（已与需求方确认）：
+- A new card `#card-quota`, placed after the KPI grid and before the charts grid, always shows the "this month" dimension.
+- Basis (confirmed with the requester):
 
 ```
-匀速基准 = monthlyCreditLimit ÷ 本月实际天数 × now.getDate()   // 今天按匀速应该花到哪
-已用占比 = 本月实际 Credit 用量 ÷ monthlyCreditLimit           // 进度条实心宽度
-月底预估 = 本月实际用量 ÷ 当月第几天 × 本月实际天数
-预估占比 = 月底预估 ÷ monthlyCreditLimit × 100%
+even-pace baseline = monthlyCreditLimit ÷ actual days in the month × now.getDate()   // where you should have spent to by today at an even pace
+used share         = actual Credit usage this month ÷ monthlyCreditLimit             // width of the solid fill of the progress bar
+month-end projection = actual usage this month ÷ day of the month × actual days in the month
+projected share    = month-end projection ÷ monthlyCreditLimit × 100%
 ```
 
-- 关键性质：`已用 ÷ 匀速基准 = 月底预估 ÷ 月限额`，因此进度条位置也可读作「按当前速度月底会用掉月限额的百分之多少」；`已用 > 匀速基准` 等价于「按当前速度月底会超限额」。两者同源，故不再单独展示「已消费日均累计值的 xx%」这类无参照的百分比。
-- 主句（`#quota-meta`）：`按当前日均速度，月底预计用 3,075.43 Credit，占月限额 61.5%`；预计超限时改为 `…将超月限额 1,200.00（124.0%）` 并着橙色。
-- 副行（`#quota-note`）：`已用 X Credit（月限额的 Y%）· 匀速基准 Z Credit（第 15/31 天）· 比匀速基准少/多 W`，未超绿、超出橙。
-- 轨道（`.quota-track`）：满格 = 月限额，两端刻度为 `0` / `月限额 X`；实心（`#quota-fill`）宽度 = 已用占月限额比例；基准竖线（`#quota-marker`）位于 `第几天 ÷ 当月天数`，悬停显示基准金额。
-- 渲染：
+- Key property: `used ÷ even-pace baseline = month-end projection ÷ monthly limit`, so the progress bar position can also be read as "what percentage of the monthly limit will be used up by month end at the current pace"; `used > even-pace baseline` is equivalent to "at the current pace the limit will be exceeded by month end". The two share one source, so a reference-less percentage like "xx% of the cumulative daily-average spend" is no longer shown separately.
+- Main sentence (`#quota-meta`): `At the current daily average, projected month-end usage is 3,075.43 Credit, 61.5% of the monthly limit`; when a limit overrun is projected it changes to `…exceeding the monthly limit by 1,200.00 (124.0%)` and is colored orange.
+- Sub-row (`#quota-note`): `Used X Credit (Y% of the monthly limit) · Even-pace baseline Z Credit (day 15/31) · W below/above the even-pace baseline`, green when under, orange when over.
+- Track (`.quota-track`): full = the monthly limit, with end ticks `0` / `Monthly limit X`; the solid fill (`#quota-fill`) width = share of the monthly limit used; the baseline vertical line (`#quota-marker`) sits at `day of month ÷ days in month`, and hovering shows the baseline amount.
+- Rendering:
 
-| 状态 | 表现 |
+| State | Appearance |
 |------|------|
-| `已用 ≤ 匀速基准`（月底预估不超限） | 实心纯青色；主句灰色、备注绿色 |
-| `已用 > 匀速基准`（月底预估超限，尚未超月限额） | 基准线前青色、其后橙色（分界与竖线重合，橙色段即「高出匀速基准的部分」）；主句与备注橙色 |
-| `已用 > 月限额` | 实心整体橙色闪烁（CSS 动画）；主句与备注橙色 |
-| 未配月限额 | 显示提示条 +「尚未配置每月 Credit 限额」，隐藏刻度与竖线，进度条清空 |
-| 有调用但无 Credit 系数 | 显示「模型目录未返回 Credit 系数」，隐藏刻度与竖线，进度条清空 |
+| `used ≤ even-pace baseline` (month-end projection not over the limit) | solid fill pure teal; main sentence gray, note green |
+| `used > even-pace baseline` (month-end projection over the limit, monthly limit not yet exceeded) | teal before the baseline line, orange after it (the split coincides with the vertical line, and the orange segment is "the part above the even-pace baseline"); main sentence and note orange |
+| `used > monthly limit` | the whole solid fill flashes orange (CSS animation); main sentence and note orange |
+| No monthly limit configured | show the hint bar + "No monthly Credit limit configured yet", hide the ticks and vertical line, clear the progress bar |
+| Calls exist but no Credit coefficient | show "The model catalog did not return Credit coefficients", hide the ticks and vertical line, clear the progress bar |
 
-- 轨道底色中性灰（`--quota-track-bg`）、实心青色（`--quota-fill`，同供应商分布第 2 名）、超额橙色（`--quota-over`）、基准竖线灰（`--quota-pace`），均通过 CSS 变量适配深浅主题。
-- 进度条最大宽度封顶 100%（实际百分比记在主句与备注中）。
+- Track background neutral gray (`--quota-track-bg`), solid fill teal (`--quota-fill`, same as the provider distribution's 2nd place), overrun orange (`--quota-over`), baseline vertical line gray (`--quota-pace`), all adapted to the light/dark themes through CSS variables.
+- The progress bar's maximum width is capped at 100% (the actual percentage is recorded in the main sentence and the note).
 
-### 4.4 取数编排（月度数据）
+### 4.4 Data-fetch orchestration (monthly data)
 
-- `fetchAll` 由数组索引改为**命名对象**，便于扩展、消除索引漂移。
-- 非「本月」分页时**额外**并发拉取 `byModel(month)`，作为 `byModelMonth`；「本月」分页时直接复用 `byModel`（即窗口 = `month`）。
-- `loadAll` 将结果写入 `state.cache.byModelMonth`，再调用 `renderQuotaBar(...)`。
+- `fetchAll` changes from array indices to a **named object**, easier to extend and eliminating index drift.
+- On non-"This month" tabs, `byModel(month)` is fetched **additionally** and concurrently as `byModelMonth`; on the "This month" tab `byModel` is reused directly (i.e. window = `month`).
+- `loadAll` writes the results into `state.cache.byModelMonth`, then calls `renderQuotaBar(...)`.
 
 ```text
 fetchAll(cfg)
- ├─ summary(window)           // 当前分页 KPI + 环比
- ├─ byModel(window)           // 当前分页 Credit + 明细
+ ├─ summary(window)           // current tab KPIs + period-over-period
+ ├─ byModel(window)           // current tab Credit + details
  ├─ byProvider(window)
  ├─ performance(hours)
  ├─ daily(days)
- ├─ hourly()                  // 仅今日
- └─ byModel('month')          // 仅当 period !== 'month'，供进度条
+ ├─ hourly()                  // today only
+ └─ byModel('month')          // only when period !== 'month', for the progress bar
 ```
 
-### 4.5 竞态处理
+### 4.5 Race handling
 
-`Credit` 系数来自 `/v1/models`（`refreshConnBadge` 异步），与 `by-model` 并行返回，存在先于系数落库的竞态。方案：`setModelCatalog` 完成后，若已有缓存的 `byModel` / `byModelMonth`，则**补渲染** `renderCreditKpi` / `renderQuotaBar` / 趋势图 Credit 折线。
+The `Credit` coefficients come from `/v1/models` (`refreshConnBadge`, asynchronous) and return in parallel with `by-model`, so there is a race where `by-model` arrives before the coefficients are persisted. Solution: after `setModelCatalog` completes, if there is already a cached `byModel` / `byModelMonth`, **re-render** `renderCreditKpi` / `renderQuotaBar` / the Credit line of the trend chart.
 
-### 4.6 每日 Credit 折线（本次新增）
+### 4.6 Daily Credit line (new in this iteration)
 
-> 完整设计（契约、降级、边界、验收）见 [daily-credit-trend.md](daily-credit-trend.md)；本节仅保留与限额/pacing 卡相关的摘要。
+> For the full design (contract, degradation, boundaries, acceptance) see [daily-credit-trend.md](daily-credit-trend.md); this section keeps only the summary relevant to the limit/pacing cards.
 
-- **展示**：并入「每日用量趋势」图，在 tokens 堆叠柱 + 请求数折线之外增加一条 Credit 折线，使用右侧第三个独立副轴（品红，与请求数金色区分），tooltip 按 `F.credit` 显示两位小数；图例可滚动，窄屏不挤压绘图区。今日分时图同样叠加逐时 Credit 折线（`/v1/usage/hourly-credit`），规则一致。
-- **口径**：与趋势横轴**同日期范围**（今日 14 天 / 本周 / 本月，含跨月日期）。主路径请求 `/v1/usage/daily-credit?days=N`；旧后端无此端点时回退已拉取的 `byModelMonth`（本月 1 日至今），逐模型 `daily[].credit` 按日期累加。无流量日为 `0.0`（与 token 0 对齐，折线连续）；有流量但无可计价分组的日期为 `null`（断点）。
-- **降级**：
-  1. `daily-credit` 成功 → 按 `date -> credit` 直接画线（服务端按 model+provider 当日价目/折扣计量）；
-  2. 端点 404/失败 → 回退本月 `byModelMonth` 的 `daily[].credit`；
-  3. `daily[].credit` 为 `null` → 服务端明确该日无价目/折扣，断线且不回退旧系数；
-  4. 字段缺省但行级 `credit` 为数字（旧缓存）→ 按当日 tokens 占比分摊窗口总量，保证每日合计与 KPI 一致；
-  5. 行级 `credit` 也缺省（旧后端）→ 当日总 Tokens × 当日生效系数 ÷ 百万（与 `modelCreditUsage` 回退同口径）。
-- **取数**：`daily-credit` 与 `daily` 并行、同 N；回退路径下 `byModelMonth` 在今日/本周分页本就为月进度条拉取。`loadAll` 中回退数据晚于 `daily` 到达，故设置 `state.cache.trendPeriod` 并在月数据/目录系数到达后仅补渲染当前周期，避免把上一周期缓存画回。
+- **Display**: merged into the "Daily usage trend" chart; besides the tokens stacked bars + the request-count line, a Credit line is added on a third independent right-hand secondary axis (magenta, distinct from the gold of the request count), and the tooltip shows two decimals via `F.credit`; the legend is scrollable, and narrow screens do not squeeze the plot area. The hourly-today chart likewise overlays a per-hour Credit line (`/v1/usage/hourly-credit`), with the same rules.
+- **Basis**: the **same date range** as the trend's x-axis (Today 14 days / this week / this month, including dates across months). The main path requests `/v1/usage/daily-credit?days=N`; when an old backend lacks this endpoint it falls back to the already-fetched `byModelMonth` (the 1st of this month to today), accumulating the `daily[].credit` of each model by date. Days with no traffic are `0.0` (aligned with token 0, keeping the line continuous); dates with traffic but no priceable group are `null` (a break).
+- **Degradation**:
+  1. `daily-credit` succeeds → draw the line directly from `date -> credit` (metered server-side by the model+provider price/discount of that day);
+  2. the endpoint returns 404/fails → fall back to the `daily[].credit` of this month's `byModelMonth`;
+  3. `daily[].credit` is `null` → the server states explicitly that the day has no price/discount; break the line and do not fall back to old coefficients;
+  4. the field is absent but the row-level `credit` is a number (old cache) → apportion the window total by each day's tokens share, guaranteeing that the daily sum is consistent with the KPI;
+  5. the row-level `credit` is also absent (old backend) → that day's total Tokens × that day's effective coefficient ÷ one million (same basis as the `modelCreditUsage` fallback).
+- **Fetching**: `daily-credit` runs in parallel with `daily`, with the same N; on the fallback path `byModelMonth` is already fetched for the monthly progress bar on the Today/This week tabs. In `loadAll` the fallback data arrives later than `daily`, so `state.cache.trendPeriod` is set and, once the monthly data/catalog coefficients arrive, only the current period is re-rendered, to avoid painting the previous period's cache back.
 
-## 5. 文件改动清单
+## 5. List of file changes
 
-| 文件 | 改动 |
+| File | Change |
 |------|------|
-| `docs/credit-quota-design.md` | 本文档 |
-| `panel/config.example.js` | 新增三个限额字段（默认 null）及注释 |
-| `panel/js/config.js` | `DEFAULTS`/`keys`/`validate` 增加限额字段；导出 `readLocal` |
-| `panel/index.html` | 首次登录页加限额输入；Credit 卡加子行；进度条卡片加「配置限额」按钮/提示/内联表单；抽屉加三个限额输入 |
-| `panel/js/app.js` | `sumCredit`/`toNum`/`compactCredit`/`periodLimit`/`renderCreditRemain`/`renderQuotaBar`/`applyLimits`/`initQuotaCard`/`numField`；`fetchAll` 命名化并追加 `byModelMonth`；`loadAll` 存储与渲染；`refreshConnBadge` 补渲染；`init`/`initOnboarding`/`openDrawer`/`drawerCollect` 集成限额 |
-| `panel/css/style.css` | `.kpi-remain*`、`.kpi-credit-limit`、`.quota-*`（head/hint/form/track/fill）及 `quota-blink` 关键帧、配额色变量 |
+| `docs/credit-quota-design.md` | This document |
+| `panel/config.example.js` | Add three limit fields (default null) with comments |
+| `panel/js/config.js` | `DEFAULTS`/`keys`/`validate` gain the limit fields; export `readLocal` |
+| `panel/index.html` | Add limit inputs to the first-login page; add a sub-row to the Credit card; add the "Configure limits" button/hint/inline form to the progress-bar card; add three limit inputs to the drawer |
+| `panel/js/app.js` | `sumCredit`/`toNum`/`compactCredit`/`periodLimit`/`renderCreditRemain`/`renderQuotaBar`/`applyLimits`/`initQuotaCard`/`numField`; `fetchAll` made named and appended with `byModelMonth`; `loadAll` storage and rendering; `refreshConnBadge` re-rendering; `init`/`initOnboarding`/`openDrawer`/`drawerCollect` integrate the limits |
+| `panel/css/style.css` | `.kpi-remain*`, `.kpi-credit-limit`, `.quota-*` (head/hint/form/track/fill) and the `quota-blink` keyframes, quota color variables |
 
-## 6. 验收要点（供测试）
+## 6. Acceptance points (for testing)
 
-1. **配置**：首次登录页 / 进度条「配置限额」菜单 / 设置抽屉三处均可填三类限额并写入配置；留空某维度则该项不提示；`config.js` 填值亦生效。
-2. **剩余额度**：切换今日/本周/本月，Credit 卡子行分别显示「离每日/每周/每月限额还差 X」，数值下附加 `/限额` 小字；构造用量超限（把限额调小）时变红显示「已超出…」。
-3. **消耗速度卡**：无分页依赖，恒为月口径；满格 = 月限额、竖线 = 匀速基准；未超基准实心青色、高出基准段橙色、已超月限额橙色闪烁；主句为「按当前日均速度，月底预计用 X Credit，占月限额 Y%」（预计超限时改为「将超月限额 Z」并橙色）；刻度两端为 `0` / `月限额`。
-4. **降级**：仅配月限额时不显示日/周差额；未配月限额时进度条卡片显示提示条与「配置限额」按钮；mock 模型缺 `credit` 时相应位置显示 `--` 或提示。
-5. **回归**：原有 Credit KPI、趋势/分时/模型/供应商图、明细表、CSV 导出、主题切换均不受影响。
+1. **Configuration**: the first-login page / the "Configure limits" menu of the progress bar / the settings drawer can all fill in the three limits and write them to the config; leaving a dimension empty means that item gives no hint; values filled in `config.js` also take effect.
+2. **Remaining quota**: switching today/this week/this month, the Credit card's sub-row shows "{Daily/Weekly/Monthly} limit: X left" respectively, with a small `/limit` text under the value; constructing a usage overrun (lowering the limit) turns it red and shows "Over the … limit".
+3. **Burn-rate card**: no tab dependency, always the monthly basis; full = monthly limit, vertical line = even-pace baseline; below the baseline the fill is solid teal, the segment above the baseline orange, and above the monthly limit it flashes orange; the main sentence is "At the current daily average, projected month-end usage is X Credit, Y% of the monthly limit" (changing to "exceeding the monthly limit by Z" in orange when an overrun is projected); the ticks at the two ends are `0` / `Monthly limit`.
+4. **Degradation**: when only the monthly limit is configured, no daily/weekly gap is shown; when no monthly limit is configured the progress-bar card shows the hint bar and the "Configure limits" button; when a mock model lacks `credit`, `--` or a hint is shown at the corresponding place.
+5. **Regression**: the original Credit KPI, trend/hourly/model/provider charts, detail table, CSV export and theme switching are unaffected.
 
-## 7. 边界与降级
+## 7. Boundaries and degradation
 
-- 限额为**估算口径**（与 Credit 用量同源），不改变后端任何接口，仅面板侧展示。
-- 「月底预计」是**线性外推**：假设余下天数保持当前日均速度，会随每天的实际用量重新计算，不是承诺值。
-- 进度条百分比基于「自然月均摊」，月末日数差异（28/29/30/31）会影响基准值，符合口径约定。
-- 浏览器时区非 UTC+8 时，`getDate()` 取自本地；与现有「今日/本周/本月」前端口径保持一致（后端按 UTC+8 切分，前端信任本地时间）。
+- Limits use the **estimate basis** (same source as Credit usage); no backend endpoint is changed, it is displayed only on the panel side.
+- The "projected month-end" is a **linear extrapolation**: it assumes the remaining days keep the current daily average and is recomputed with each day's actual usage; it is not a commitment.
+- The progress bar's percentage is based on "calendar-month apportionment"; the differences in days at month end (28/29/30/31) affect the baseline value, in line with the agreed basis.
+- When the browser time zone is not UTC+8, `getDate()` is taken from local time; consistent with the existing frontend basis for "today/this week/this month" (the backend splits on UTC+8, and the frontend trusts the local time).
 
-## 8. 修订记录
+## 8. Revision history
 
-- 2026-11-10：新增「每日 Credit 折线」——并入每日用量趋势图，口径为本月 1 日至今；后端 `by-model.daily[].credit` 下发服务端逐日分段结果，面板复用 `byModelMonth` 聚合，不新增请求。趋势窗口超出本月或当日无生效价目时断线，不补 0、不回退旧系数（仅旧后端/旧缓存才走系数回退）。
-- 2026-10-15：进度条口径由「已用 ÷ 匀速基准（满格 = 当天应花到的额度）」改为「已用 ÷ 月限额（满格 = 月限额）+ 匀速基准竖线」，并新增「月底预估」主句。原因：原实现满格含义与「额度消耗条」的直觉不一致，轨道无刻度、无基准标记，备注里唯一一个百分比既不是额度消耗比例、也没有说明参照物，使用者无法判断它想表达什么。同时把轨道底色由蓝色（易与"已用"填色混淆、且与图表系列色重号）改为中性灰，并把闪烁告警收敛到「已超月限额」（原实现任何超前匀速都闪烁，月初极易误报）。
+- 2026-11-10: Added the "daily Credit line" — merged into the daily usage trend chart, with the basis being the 1st of this month to today; the backend `by-model.daily[].credit` delivers the server-side per-day segmented result, and the panel reuses the `byModelMonth` aggregation, adding no request. When the trend window exceeds this month or the day has no effective price, the line breaks, with no zero-filling and no fallback to old coefficients (only old backends/old caches take the coefficient fallback).
+- 2026-10-15: The progress bar basis changed from "used ÷ even-pace baseline (full = the quota you should have spent to by that day)" to "used ÷ monthly limit (full = the monthly limit) + an even-pace baseline vertical line", and a "month-end projection" main sentence was added. Reason: the original full-scale meaning was inconsistent with the intuition of a "quota consumption bar"; the track had no ticks and no baseline marker, and the only percentage in the note was neither a quota consumption ratio nor accompanied by an explanation of its reference, so users could not tell what it was trying to say. At the same time the track's background color was changed from blue (easily confused with the "used" fill and colliding with a chart series color) to neutral gray, and the flashing alert was narrowed to "monthly limit exceeded" (the original flashed on any overrun of the even pace, which made false alarms very likely at the start of the month).

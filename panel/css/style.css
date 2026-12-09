@@ -1,4 +1,4 @@
-/* BlueRegion Usage 面板样式：CSS 变量实现深浅主题 */
+/* BlueRegion Usage panel styles: CSS variables implement the light/dark themes */
 :root {
   --bg: #f5f6f8;
   --card-bg: #ffffff;
@@ -50,7 +50,7 @@ body {
 
 .hidden { display: none !important; }
 
-/* ---------- 通用按钮 ---------- */
+/* ---------- Common buttons ---------- */
 .btn {
   padding: 6px 14px;
   border: 1px solid var(--border);
@@ -69,7 +69,7 @@ body {
 .btn-sm { padding: 3px 10px; font-size: 12px; }
 .btn-block { width: 100%; padding: 10px; font-size: 15px; }
 
-/* ---------- 安全横幅 ---------- */
+/* ---------- Security banner ---------- */
 .insecure-banner {
   background: var(--warn-bg);
   color: var(--warn-text);
@@ -78,7 +78,7 @@ body {
   font-size: 13px;
 }
 
-/* ---------- 引导视图 ---------- */
+/* ---------- Onboarding view ---------- */
 #view-onboarding {
   min-height: 100vh;
   display: flex;
@@ -123,7 +123,7 @@ body {
 .field-pwd { display: flex; gap: 8px; align-items: center; }
 .field-pwd input { flex: 1; }
 
-/* ---------- 面板 Header ---------- */
+/* ---------- Panel header ---------- */
 .panel-header {
   display: flex;
   align-items: center;
@@ -139,7 +139,7 @@ body {
 .header-left { display: flex; align-items: center; gap: 12px; }
 .panel-title { margin: 0; font-size: 18px; }
 
-/* 连通徽标：绿勾=已连接网关并拿到消费者 ID */
+/* Connectivity badge: green check = connected to the gateway and got the consumer ID */
 .conn-badge {
   display: inline-flex;
   align-items: center;
@@ -169,7 +169,7 @@ body {
 .conn-ok { color: #2ea043; border-color: rgba(46,160,67,.45); }
 .conn-ok .conn-icon { background: #2ea043; }
 .conn-ok .conn-icon::after { content: "✓"; }
-/* 受限访问（403）：Key 有效但被限制（如超量临时封禁），橙色警示 */
+/* Restricted access (403): the Key is valid but restricted (e.g. temporarily banned for overuse), orange warning */
 .conn-restricted { color: var(--quota-over); border-color: rgba(245,166,35,.5); }
 .conn-restricted .conn-icon { background: var(--quota-over); }
 .conn-restricted .conn-icon::after { content: "!"; font-weight: bold; }
@@ -205,7 +205,7 @@ body {
 }
 .notice-warn { background: var(--warn-bg); color: var(--warn-text); }
 
-/* 头部醒目提示：常驻，告警配色 + 叹号圆标；文案较长，独占一排通铺居中 */
+/* Prominent header notice: always shown, warning colors + an exclamation-mark badge; the text is long, so it takes its own full-width centered row */
 .header-tip {
   order: 10;
   flex-basis: 100%;
@@ -247,10 +247,10 @@ body {
   text-align: center;
 }
 
-/* ---------- 主区域（宽度与内边距统一由 .panel-shell 控制） ---------- */
+/* ---------- Main area (width and padding are controlled uniformly by .panel-shell) ---------- */
 
-/* KPI 卡片：8 卡（≥1620 一行 / 其余 4×2 / <768 2 列）
-   minmax(0, 1fr) 防止轨道被内容撑破（左侧侧栏占宽后卡片更窄，避免整页横向溢出） */
+/* KPI cards: 8 cards (>=1620 one row / otherwise 4x2 / <768 2 columns)
+   minmax(0, 1fr) keeps the tracks from being blown out by content (cards get narrower once the left sidebar takes width; avoids horizontal overflow of the whole page) */
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -268,19 +268,19 @@ body {
 .kpi-value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .kpi-loading { color: var(--text-secondary); }
 
-/* 环比徽章：升红降绿（A 股风格） */
+/* Period-over-period badge: up = red, down = green (China A-share convention) */
 .kpi-delta { min-height: 16px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .delta-up { color: var(--danger); }
 .delta-down { color: #2ea043; }
 .delta-flat { color: var(--text-secondary); }
 
-/* Credit 卡剩余额度子行：未超绿 / 超出红 */
+/* Remaining-quota sub-row of the Credit card: under the limit green / over it red */
 .kpi-remain { min-height: 16px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kpi-remain-ok { color: #2ea043; }
 .kpi-remain-over { color: var(--danger); }
 .kpi-credit-limit { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-left: 2px; }
 
-/* 图表卡片 */
+/* Chart cards */
 .card {
   position: relative;
   background: var(--card-bg);
@@ -295,8 +295,8 @@ body {
   display: grid;
   gap: 12px;
   margin-bottom: 12px;
-  /* minmax(0,1fr) 而非 1fr：ECharts 画布根节点是流内固定像素宽元素，
-     1fr(=minmax(auto,1fr)) 的内容最小值会被旧画布宽度钉死，切周期/缩窗口后列缩不回去 */
+  /* minmax(0,1fr) rather than 1fr: the ECharts canvas root is an in-flow fixed-pixel-width element,
+     and the content minimum of 1fr (=minmax(auto,1fr)) gets pinned by the old canvas width, so the column cannot shrink back after switching periods/resizing the window */
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "trend" "hourly" "model" "provider";
 }
@@ -305,7 +305,7 @@ body {
 #card-model { grid-area: model; }
 #card-provider { grid-area: provider; }
 
-/* ≥1024px：2×2 均分网格（趋势|分时 一行、模型|供应商 一行）；非今日无分时卡，趋势通铺 */
+/* >=1024px: 2x2 equal grid (trend | hourly in one row, model | provider in one row); on non-today tabs there is no hourly card and the trend spans the full width */
 @media (min-width: 1024px) {
   .charts-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -319,22 +319,22 @@ body {
       "model provider";
   }
 }
-/* ≥1620px：KPI 8 卡一行（左侧可用模型栏占 300px；再窄就排不下 8 张，标签会被截断，故用 4×2） */
+/* >=1620px: KPI 8 cards in one row (the left available-models bar takes 300px; any narrower and 8 cards will not fit, labels would be truncated, so 4x2 is used) */
 @media (min-width: 1620px) {
   .kpi-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 }
-/* <768px：KPI 两列（页面内边距见样式表末尾「左侧可用模型栏」一节） */
+/* <768px: KPI in two columns (for page padding see the "Left available-models bar" section at the end of the stylesheet) */
 @media (max-width: 767px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel-header { padding: 10px 14px; }
 }
 
-/* 图表卡片纵向 flex：图表撑满卡片剩余高度（行高不一致时消除空白） */
+/* Chart cards are vertical flex: the chart fills the card's remaining height (removes blank space when row heights differ) */
 .chart-card { display: flex; flex-direction: column; }
 .chart { width: 100%; }
 .chart-tall { flex: 1; min-height: 260px; }
 
-/* ---------- 卡片状态层 ---------- */
+/* ---------- Card state layer ---------- */
 .card-state {
   position: absolute;
   inset: 46px 16px 16px;
@@ -365,7 +365,7 @@ body {
   100% { background-position: -200% 0; }
 }
 
-/* ---------- 本月 Credit 进度条（月均 pacing） ---------- */
+/* ---------- This month's Credit progress bar (monthly pacing) ---------- */
 .quota-card { margin-bottom: 12px; }
 .quota-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .quota-head .card-title { margin: 0; }
@@ -382,10 +382,10 @@ body {
 .quota-meta-over { color: var(--quota-over); font-weight: 600; }
 .quota-track { position: relative; height: 14px; background: var(--quota-track-bg); border-radius: 7px; overflow: hidden; }
 .quota-fill { height: 100%; width: 0; border-radius: 7px; background: var(--quota-fill); transition: width .35s ease; }
-/* 高出匀速基准的一段单独着橙色，分界与基准竖线重合 */
+/* The part above the even-pace baseline is orange on its own, with the split coinciding with the baseline's vertical line */
 .quota-fill.ahead { background: linear-gradient(to right, var(--quota-fill) 0 var(--split, 100%), var(--quota-over) var(--split, 100%) 100%); }
 .quota-fill.over { background: var(--quota-over); animation: quota-blink 1s ease-in-out infinite; }
-/* 匀速基准竖线：第 N 天应该花到的位置 */
+/* Even-pace baseline vertical line: where you should have spent to by day N */
 .quota-marker { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--quota-pace); box-shadow: 0 0 0 1px var(--card-bg); }
 .quota-scale { display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .quota-pace-chip { display: inline-block; width: 2px; height: 10px; margin: 0 4px 0 2px; vertical-align: -1px; background: var(--quota-pace); }
@@ -393,31 +393,31 @@ body {
 .quota-note-ok { color: #2ea043; }
 .quota-note-over { color: var(--quota-over); font-weight: 600; }
 @keyframes quota-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-/* 光敏感 / 减弱动态效果用户：关闭闪烁动画，保留橙色静态告警 */
+/* Photosensitive / reduced-motion users: turn off the flashing animation, keep the static orange warning */
 @media (prefers-reduced-motion: reduce) {
   .quota-fill.over { animation: none; }
 }
 
-/* ---------- 左侧可用模型栏（贴页面最左，可展开 / 收起到侧边） ---------- */
-/* 布局：页头通铺 → [可用模型栏（紧贴窗口左边，不随宽屏居中） | 主内容] → 页脚通铺。
-   --rail-w      侧栏当前占宽（展开 380 / 收起 46）
-   --rail-w-open 展开态宽度，用作「布局参照」：内容位置只按它计算，
-                 这样展收侧栏时中间内容不位移（腾出的空间留在侧栏与内容之间），
-                 只有视口窄到内容放不下时才会被动收缩 */
+/* ---------- Left available-models bar (flush against the page's far left, expandable / collapsible to the side) ---------- */
+/* Layout: header full width → [available-models bar (flush against the window's left edge, not centered on wide screens) | main content] → footer full width.
+   --rail-w      current width of the sidebar (expanded 380 / collapsed 46)
+   --rail-w-open expanded width, used as the "layout reference": the content position is computed only from it,
+                 so the middle content does not shift when the sidebar expands/collapses (the freed space stays between the sidebar and the content),
+                 and it only shrinks passively when the viewport is too narrow to fit the content */
 .panel-shell { --rail-w: 380px; --rail-w-open: 380px; display: flex; align-items: flex-start; gap: 12px; padding: 16px 24px 0 0; }
 .panel-shell.rail-collapsed { --rail-w: 46px; }
 .panel-shell .panel-main {
   flex: 1 1 auto; min-width: 0; max-width: 1280px;
-  /* 左外边距 = 「侧栏收窄后让出来的宽度」+「居中补偿（按展开态宽度算，结果为负取 0）」；
-     两项相加使内容左缘在展开/收起两态完全一致 */
+  /* left margin = "the width yielded when the sidebar narrows" + "centering compensation (computed from the expanded width, clamped to 0 if negative)";
+     adding the two makes the content's left edge identical in both the expanded and collapsed states */
   margin: 0 0 16px calc(
     (var(--rail-w-open) - var(--rail-w)) +
     max(0px, (50% - 640px - var(--rail-w-open)))
   );
   padding: 0;
 }
-/* 贴左边：去掉左边框与左侧圆角，做成停靠在页面左沿的栏；
-   sticky 偏移 = 页头高度（sticky 页头会一直压在顶部，侧栏必须停靠在它下方）+ 同一上边距 */
+/* Flush left: remove the left border and left rounded corners, making it a bar docked to the page's left edge;
+   sticky offset = header height (the sticky header stays pinned at the top, so the sidebar must dock below it) + the same top margin */
 .catalog-rail {
   flex: 0 0 var(--rail-w, 380px); width: var(--rail-w, 380px);
   align-self: flex-start;
@@ -426,10 +426,10 @@ body {
   display: flex; flex-direction: column;
   padding: 12px;
   border-left: 0; border-radius: 0 10px 10px 0;
-  /* 不加宽度过渡：内容列的位置由 --rail-w 参与计算，若栏宽做动画而外边距瞬间变化，
-     切换过程中内容会先横向扫动再回到原位（实测 392→726→392）。宽度直接切换才能保持不动 */
+  /* No width transition: the content column's position is computed from --rail-w, so if the bar width animated while the margin changed instantly,
+     the content would first sweep sideways and then return to place during the toggle (measured 392→726→392). Switching the width directly keeps it still */
 }
-/* 收起态：只剩一条竖条（竖排标题 + 展开按钮），主内容位置保持不变 */
+/* Collapsed state: only a vertical strip remains (vertical title + expand button), the main content position stays unchanged */
 .catalog-rail.collapsed { flex-basis: 46px; width: 46px; padding: 10px 4px; }
 .catalog-rail.collapsed .rail-head { flex-direction: column-reverse; align-items: center; gap: 10px; margin-bottom: 0; }
 .catalog-rail.collapsed .rail-title { writing-mode: vertical-rl; font-size: 12px; letter-spacing: 2px; color: var(--text-secondary); }
@@ -448,32 +448,32 @@ body {
 .rail-toggle:hover { color: var(--accent); border-color: var(--accent); }
 .rail-note { font-size: 11px; color: var(--text-secondary); margin-bottom: 6px; line-height: 1.5; }
 
-/* 排序直接做在列头上：两列表头各是 1 枚三态按钮（不排序 → 正序 → 倒序），点击切换 */
-/* 方向指示固定宽度，避免 不排序(↕)/正序(↑)/倒序(↓) 切换时列头宽度跳动 */
+/* Sorting is built right into the column headers: each of the two headers is a tri-state button (unsorted → ascending → descending), click to switch */
+/* The direction indicator has a fixed width, so the header width does not jump when switching unsorted(↕)/ascending(↑)/descending(↓) */
 .cat-sort-dir { display: inline-block; width: 1em; margin-left: 3px; text-align: center; }
 .cat-col:not(.active) .cat-sort-dir { opacity: .35; }
 
-/* 两列纵向列表：表头一行（模型 / Credit 系数，可点排序），下面每个模型一行。
-   滚动容器设在 .catalog-list 本身（表头与数据行同宽），否则数据区出现滚动条时会窄一个滚动条宽度，
-   导致「Credit 系数」列头与下方值的左边缘错位；表头 sticky 吸顶，滚动时仍可见 */
+/* Two-column vertical list: a header row (model / Credit coefficient, click to sort), with one row per model below.
+   The scroll container is .catalog-list itself (header and data rows have the same width); otherwise when a scrollbar appears in the data area it would be one scrollbar-width narrower,
+   misaligning the left edge of the "Credit coefficient" header with the values below; the header is sticky to the top and stays visible while scrolling */
 .catalog-list {
-  /* Credit 列宽：JS 按实际内容（列头文字 / 系数+生效日 中最宽者）重算后覆盖，
-     这里的值只是脚本未跑起来时的首屏兜底，不必留大余量 */
+  /* Credit column width: overwritten by JS after recomputing from the actual content (the widest of header text / coefficient + effective date),
+     the value here is only a first-paint fallback for when the script has not run, no need to leave a big margin */
   --cat-credit-col: 100px;
   display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
   overflow-y: auto; overscroll-behavior: contain;
 }
-/* 列头区域：模型列 = 可排序标题 + 紧挨其右的本地搜索框；Credit 列仍是可排序标题 */
+/* Header area: model column = sortable title + a local search box right next to it; the Credit column is still a sortable title */
 .catalog-list-head {
   position: sticky; top: 0; z-index: 1;
-  background: var(--card-bg);  /* 吸顶时遮住下方滚过的行 */
+  background: var(--card-bg);  /* covers the rows scrolling underneath when stuck to the top */
   display: grid; grid-template-columns: minmax(0, 1fr) var(--cat-credit-col);
   align-items: stretch;
-  padding: 0 8px;  /* 与 .cat-item 的水平内边距一致，列头文字才能落在同一竖线上 */
+  padding: 0 8px;  /* matches the horizontal padding of .cat-item so header text lands on the same vertical line */
   border-bottom: 1px solid var(--border);
   font-size: 11px; font-weight: 600; color: var(--text-secondary);
 }
-/* 模型列：标题在左、搜索框紧随其后；右侧留 8px 与 Credit 列头隔开，避免两列贴在一起 */
+/* Model column: title on the left, search box right after it; 8px is left on the right to separate it from the Credit header, so the two columns do not touch */
 .cat-col-model { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px 4px 0; }
 .cat-col-model .cat-col { flex: none; padding: 0; }
 .cat-search-wrap { position: relative; display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
@@ -493,7 +493,7 @@ body {
   color: var(--text-secondary); font-size: 10px; cursor: pointer;
 }
 .cat-search-clear:hover { color: var(--accent); background: rgba(127,127,127,.14); }
-/* 列头按钮：整列可点（覆盖该列全部宽度），两列均左对齐；悬停/激活走主题色 */
+/* Header buttons: the whole column is clickable (covering the column's full width), both columns left-aligned; hover/active use the theme color */
 .cat-col {
   min-width: 0; display: flex; align-items: center; justify-content: flex-start;
   padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; font-weight: inherit;
@@ -502,31 +502,31 @@ body {
 .cat-col:hover { color: var(--accent); }
 .cat-col:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cat-col.active { color: var(--accent); }
-/* 数据区不再单独滚动（滚动交给 .catalog-list），仅保留少量上间距 */
+/* The data area no longer scrolls on its own (scrolling is left to .catalog-list), keeping just a small top spacing */
 .catalog-list-body { flex: none; padding-top: 2px; }
 .catalog-empty { padding: 10px 8px; font-size: 12px; color: var(--text-secondary); }
-/* 数据行与列头同网格：模型名占满剩余宽度，Credit 值从固定列起点左对齐；
-   align-items:start 让名称折行时与右侧系数顶端对齐 */
+/* Data rows share the grid with the header: the model name fills the remaining width, and the Credit value is left-aligned from a fixed column start;
+   align-items:start keeps the name aligned with the top of the coefficient on the right when the name wraps */
 .cat-item {
   display: grid; grid-template-columns: minmax(0, 1fr) var(--cat-credit-col);
   align-items: start;
   padding: 5px 8px; font-size: 12px;
 }
-/* 斑马纹：偶数行淡底；hover 再深一档，两者层次分明且深浅主题通用（中性半透明灰） */
+/* Zebra stripes: even rows get a faint background; hover goes one shade darker, giving clear layering that works in both light and dark themes (neutral translucent gray) */
 .cat-item:nth-child(even) { background: rgba(127,127,127,.07); }
 .cat-item:hover { background: rgba(127,127,127,.16); }
-/* 模型名完整显示：字号比系数略小以换取单行宽度（11px），长名仍折行兜底绝不截断；
-   min-width:0 让网格子项可收缩到内容宽度以下，overflow-wrap:break-word 保证超长无空格串也能断行 */
+/* Model names shown in full: font size slightly smaller than the coefficient to buy single-line width (11px), long names still wrap as a fallback and are never truncated;
+   min-width:0 lets the grid item shrink below its content width, overflow-wrap:break-word ensures very long strings without spaces can still break */
 .cat-id { min-width: 0; font-size: 11px; line-height: 1.5; overflow-wrap: break-word; }
-/* 模型名可点：打开详情弹窗 */
-/* 行内只有「悬浮出详情」一个交互：名称不再有指针/下划线/点击态，系数列也去掉 help 光标 */
+/* Model name is clickable: opens the details dialog */
+/* The row has just one interaction, "hover for details": names no longer have pointer/underline/click states, and the coefficient column drops the help cursor too */
 .cat-id:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
-/* 系数与其后的生效日整体不折行，且与列头一样左对齐（起始位置由列宽固定） */
+/* The coefficient and the effective date after it do not wrap as a whole, and are left-aligned like the header (the start position is fixed by the column width) */
 .cat-credit { min-width: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* 系数后的「自 YYYY-MM-DD 起生效」：小一号 + 次要色，不与系数抢视觉（父级内联色阶不继承到此） */
+/* The "effective since YYYY-MM-DD" after the coefficient: one size smaller + secondary color, so it does not compete with the coefficient (the parent's inline color scale is not inherited here) */
 .cat-credit-from { margin-left: 3px; font-size: 10px; font-weight: 400; color: var(--text-secondary); }
 
-/* <1200px：侧栏不再贴窗口左沿，回到主内容上方的一条通铺卡片；列表限高避免挤掉 KPI */
+/* <1200px: the sidebar no longer docks to the window's left edge and returns to a full-width card above the main content; the list height is capped so it does not push the KPIs away */
 @media (max-width: 1199px) {
   .panel-shell { display: block; padding: 14px 14px 0; }
   .panel-shell .panel-main { max-width: none; margin: 0; padding: 0 0 14px; }
@@ -539,15 +539,15 @@ body {
   .catalog-rail.collapsed .rail-title { writing-mode: horizontal-tb; letter-spacing: 0; font-size: 15px; }
   .catalog-list-body { max-height: 44vh; }
 }
-/* <768px：手机端页面内边距收窄 */
+/* <768px: narrower page padding on mobile */
 @media (max-width: 767px) {
   .panel-shell { padding: 10px 10px 0; }
   .panel-shell .panel-main { padding: 0 0 10px; }
 }
 
-/* ---------- 模型详情浮层（悬停模型名即出，无需点击） ---------- */
-/* 面板本身接收鼠标事件（可从名称移入面板继续阅读/滚动），移出后延时收起；
-   高度受视口限制并内部滚动；z-index 低于设置抽屉，避免盖住设置 */
+/* ---------- Model details popover (appears on hovering a model name, no click needed) ---------- */
+/* The panel itself receives mouse events (you can move from the name into the panel to keep reading/scrolling) and hides after a delay when the mouse leaves;
+   its height is limited by the viewport and scrolls internally; z-index is below the settings drawer, so it does not cover the settings */
 .cat-tip {
   position: fixed; z-index: 105;
   width: 360px; max-width: calc(100vw - 16px);
@@ -562,7 +562,7 @@ body {
 }
 .cat-tip-title { font-size: 13px; font-weight: 600; line-height: 1.4; margin-bottom: 8px; overflow-wrap: break-word; }
 
-/* 详情字段表：左标签 + 右值，值可换行 */
+/* Details field table: label on the left + value on the right, values may wrap */
 .mdl-fields { margin: 0 0 4px; }
 .mdl-row {
   display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px;
@@ -579,13 +579,13 @@ body {
   border-top: 1px solid var(--border);
   font-size: 12px; font-weight: 600; color: var(--text-secondary);
 }
-/* 系数版本历史表：当前生效区间高亮 */
+/* Coefficient version history table: the currently effective interval is highlighted */
 .mdl-hist { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .mdl-hist th, .mdl-hist td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 .mdl-hist th { font-weight: 500; color: var(--text-secondary); }
 .mdl-hist tr.is-current td { font-weight: 600; background: rgba(127,127,127,.10); }
 
-/* ---------- 明细表 ---------- */
+/* ---------- Detail table ---------- */
 .table-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .table-head .card-title { margin: 0; }
 .table-wrap { overflow-x: auto; }
@@ -608,7 +608,7 @@ body {
 #model-table th.sort-desc::after { content: " ▼"; font-size: 10px; }
 #model-table tbody tr:hover { background: rgba(127,127,127,.06); }
 
-/* 明细表分组着色: 用量 Tokens = 青, Credit = 琥珀; 表头深、数据列浅, 跨行视觉对齐分组 */
+/* Detail table group coloring: usage Tokens = teal, Credit = amber; dark header, light data columns, so groups align visually across rows */
 #model-table th.col-tokens { background: rgba(14,116,144,.14); }
 #model-table th.col-credit { background: rgba(180,83,9,.14); }
 #model-table td.col-tokens { background: rgba(14,116,144,.05); }
@@ -616,7 +616,7 @@ body {
 #model-table tbody tr:hover td.col-tokens { background: rgba(14,116,144,.10); }
 #model-table tbody tr:hover td.col-credit { background: rgba(180,83,9,.10); }
 
-/* ---------- 页脚 ---------- */
+/* ---------- Footer ---------- */
 .panel-footer {
   text-align: center;
   color: var(--text-secondary);
@@ -624,7 +624,7 @@ body {
   padding: 18px 0 26px;
 }
 
-/* ---------- 设置抽屉 ---------- */
+/* ---------- Settings drawer ---------- */
 .drawer-mask {
   position: fixed;
   inset: 0;

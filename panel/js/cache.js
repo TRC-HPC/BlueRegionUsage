@@ -1,24 +1,24 @@
 /**
- * 本地缓存层（localStorage）
+ * Local cache layer (localStorage)
  * ===============================================================
- * 目的：网关 403（Key 因超量被临时封禁）等异常时，面板仍能展示
- * 最近一次成功获取的数据（目录 / consumer / 各端点用量快照），
- * 并标注快照时间；正常在线时作为请求结果落库点，几乎零成本。
+ * Purpose: when the gateway returns 403 (the Key is temporarily banned for overuse) or similar, the panel can still show
+ * the data from the last successful fetch (catalog / consumer / per-endpoint usage snapshots),
+ * annotated with the snapshot time; when online it serves as the persistence point for request results, at almost zero cost.
  *
- * 结构（按网关地址隔离，换网关自动失效）：
- *   catalog  模型目录 [{id, name, credit, creditHistory}]（无 TTL，长期有效；credit 仅旧计量回退用）
- *   consumer 消费者 ID（无 TTL）
- *   usage    各端点响应快照 { <key>: { at, data } }（key = period:endpoint）
+ * Structure (isolated per gateway URL, automatically invalidated when the gateway changes):
+ *   catalog  model catalog [{id, name, credit, creditHistory}] (no TTL, valid long-term; credit is only used for the legacy metering fallback)
+ *   consumer consumer ID (no TTL)
+ *   usage    per-endpoint response snapshots { <key>: { at, data } } (key = period:endpoint)
  *
- * 读写均容错：localStorage 不可用/内容损坏时静默返回 null。
+ * Reads and writes are both fault tolerant: when localStorage is unavailable/corrupt, null is returned silently.
  */
 (function () {
   'use strict';
 
   var STORE_KEY = 'blueregion-usage.snapshot.v1';
-  var MAX_AGE_DAYS = 30; // 超过 30 天的快照视为陈旧，不再用于降级展示
+  var MAX_AGE_DAYS = 30; // snapshots older than 30 days are considered stale and no longer used for degraded display
 
-  /** 读取原始存储（校验网关一致），损坏/不匹配返回 null */
+  /** Read the raw store (checking that the gateway matches); returns null if corrupt/mismatched */
   function readStore(gatewayBaseUrl) {
     try {
       var raw = window.localStorage.getItem(STORE_KEY);
@@ -29,7 +29,7 @@
     } catch (e) { return null; }
   }
 
-  /** 修改并落盘（mutator 收到 store 引用就地修改；失败静默） */
+  /** Modify and persist (the mutator receives the store reference and modifies it in place; failures are silent) */
   function updateStore(gatewayBaseUrl, mutator) {
     try {
       var store = readStore(gatewayBaseUrl) || {
@@ -40,10 +40,10 @@
       };
       mutator(store);
       window.localStorage.setItem(STORE_KEY, JSON.stringify(store));
-    } catch (e) { /* localStorage 不可用时静默跳过 */ }
+    } catch (e) { /* skip silently when localStorage is unavailable */ }
   }
 
-  // ---- 模型目录 ----
+  // ---- Model catalog ----
   function saveCatalog(gatewayBaseUrl, models) {
     updateStore(gatewayBaseUrl, function (s) {
       s.catalog = { models: models, at: Date.now() };
@@ -66,8 +66,8 @@
     return (s && s.consumer) || '';
   }
 
-  // ---- 用量快照（period 维度） ----
-  /** 保存某周期某端点响应。kind = 'usage' 固定前缀, key = period:endpoint */
+  // ---- Usage snapshots (per period) ----
+  /** Save the response of an endpoint for a period. kind = 'usage' fixed prefix, key = period:endpoint */
   function saveUsage(gatewayBaseUrl, period, endpoint, data) {
     updateStore(gatewayBaseUrl, function (s) {
       s.usage = s.usage || {};
@@ -75,7 +75,7 @@
     });
   }
 
-  /** 读取某周期某端点快照，返回 { data, at } | null；超过 MAX_AGE_DAYS 丢弃 */
+  /** Read the snapshot of an endpoint for a period, returning { data, at } | null; dropped if older than MAX_AGE_DAYS */
   function readUsage(gatewayBaseUrl, period, endpoint) {
     var s = readStore(gatewayBaseUrl);
     var snap = s && s.usage && s.usage[period + ':' + endpoint];
@@ -84,7 +84,7 @@
     return { data: snap.data, at: snap.at };
   }
 
-  /** 清空某网关全部缓存（切换网关/退出时用） */
+  /** Clear all the cache of a gateway (used when switching gateways/logging out) */
   function clear(gatewayBaseUrl) {
     try {
       var store = readStore(gatewayBaseUrl);

@@ -1,127 +1,127 @@
 # opencode-bru-usage
 
-[BlueRegionUsage](../) 的 [opencode](https://opencode.ai) 插件：在 TUI 会话侧栏常驻显示你在**蓝区火山网关**的个人 LLM API 用量 KPI，并内建命令、工具与限额告警。
+An [opencode](https://opencode.ai) plugin for [BlueRegionUsage](../): it permanently shows your personal LLM API usage KPIs on the **BlueRegion Volcano gateway** in the TUI session sidebar, and ships with a built-in command, tool and limit warnings.
 
-> 网关 baseUrl 已内置（usage ops API 仅部署于蓝区火山网关），通常**只需关心个人 Key 的来源**；
-> options / 环境变量仍可覆盖 baseUrl（用于 mock 联调等场景）。
+> The gateway baseUrl is built in (the usage ops API is deployed only on the BlueRegion Volcano gateway), so usually **you only need to care about where your personal Key comes from**;
+> options / environment variables can still override the baseUrl (for scenarios such as mock integration).
 
-## 目录
+## Table of contents
 
-- [功能](#功能)
-- [安装](#安装)
-- [配置](#配置)
-  - [baseUrl 与限额（团队共享）](#1-baseurl-与限额团队共享)
-  - [个人 API Key（多用户个性化）](#2-个人-api-key多用户个性化)
-  - [配置优先级](#3-配置优先级)
-  - [典型场景](#4-典型场景)
-- [使用](#使用)
-- [Credit 计费说明](#credit-计费说明)
-- [本地开发](#本地开发)
-- [常见问题](#常见问题)
+- [Features](#features)
+- [Installation](#installation)
+- [Configuration](#configuration)
+  - [baseUrl and limits (shared by the team)](#1-baseurl-and-limits-shared-by-the-team)
+  - [Personal API Key (per-user personalization)](#2-personal-api-key-per-user-personalization)
+  - [Configuration priority](#3-configuration-priority)
+  - [Typical scenarios](#4-typical-scenarios)
+- [Usage](#usage)
+- [Credit billing notes](#credit-billing-notes)
+- [Local development](#local-development)
+- [FAQ](#faq)
 
-## 功能
+## Features
 
-侧栏 KPI 卡片（每 10 分钟自动刷新）：
+Sidebar KPI card (auto-refreshed every 10 minutes):
 
 ```
-蓝区火山 token 用量
+BlueRegion Volcano token usage
 
 31.9M tokens
-请求 231 · 缓存 96.2%
+Requests 231 · Cache 96.2%
 
-日  49.39 / 150     ████░░░░░░░░  33%
-周 122.53 / 500     ███░░░░░░░░░  25%
-月 156.00 / 1000    ██░░░░░░░░░░  16%
+D   49.39 / 150     ████░░░░░░░░  33%
+W  122.53 / 500     ███░░░░░░░░░  25%
+M  156.00 / 1000    ██░░░░░░░░░░  16%
 
 · glm-5.3            80%
 · glm-5.3-flash      20%
 
-15:01 更新
+Updated 15:01
 ```
 
-- **侧栏 KPI 卡片**：总 Tokens、请求数 / 缓存命中率、日/周/月三档 Credit 限额进度条（<80% 绿 / ≥80% 黄 / ≥100% 红）、模型用量 Top2
-- **`/usage` 命令**：输出完整用量报告（输入/缓存命中/输出拆分、模型 Top、环比）
-- **`bru_usage` 工具**：agent 可查询任意窗口（`today` / `week` / `month`），或执行 `login` 保存个人配置
-- **限额提醒 toast**：会话空闲时检查日/周/月三档限额，达 80% 弹警告、100% 弹错误（同级别 30 分钟节流）
+- **Sidebar KPI card**: total Tokens, request count / cache hit rate, Credit limit progress bars for the three tiers daily/weekly/monthly (<80% green / ≥80% yellow / ≥100% red), and the top 2 models by usage
+- **`/usage` command**: outputs a full usage report (input/cache-hit/output split, top models, period-over-period)
+- **`bru_usage` tool**: the agent can query any window (`today` / `week` / `month`), or run `login` to save the personal config
+- **Limit reminder toast**: when the session is idle it checks the daily/weekly/monthly limits, showing a warning at 80% and an error at 100% (30-minute throttle for the same level)
 
-## 安装
+## Installation
 
-本插件维护**两条版本线**，按你的 opencode 版本选择：
+This plugin maintains **two version lines**; pick by your opencode version:
 
-| opencode 版本 | 插件版本 | 安装说明 |
+| opencode version | Plugin version | Installation notes |
 |---|---|---|
-| **v2.x（当前）** | `1.x`（npm `latest`，仓库主分支） | 下方「V2 安装」 |
-| v1.x（≥ 1.17，老 `plugin` / `tui.json` 机制） | `0.1.0`（npm dist-tag `legacy`，源码固定于 git tag `opencode-plugin-v1`） | 下方「V1 安装」 |
+| **v2.x (current)** | `1.x` (npm `latest`, the repository's main branch) | "V2 installation" below |
+| v1.x (≥ 1.17, the old `plugin` / `tui.json` mechanism) | `0.1.0` (npm dist-tag `legacy`, source pinned at git tag `opencode-plugin-v1`) | "V1 installation" below |
 
-两代插件 API 互不兼容：**V2 用户不要 pin `@legacy`，V1 用户不要装裸包名**（`latest` 已是 V2 版）。
+The plugin APIs of the two generations are incompatible: **V2 users must not pin `@legacy`, and V1 users must not install the bare package name** (`latest` is already the V2 version).
 
-### V2 安装（opencode ≥ 2.x）
+### V2 installation (opencode ≥ 2.x)
 
-**方式一：npm** —— 在全局 `~/.config/opencode/opencode.json(c)` 或项目 `opencode.json` 中：
+**Option 1: npm** — in the global `~/.config/opencode/opencode.json(c)` or the project's `opencode.json`:
 
 ```json
 { "plugins": ["opencode-bru-usage"] }
 ```
 
-也可执行 `opencode plugin add opencode-bru-usage`（自动写入全局配置）。
+You can also run `opencode plugin add opencode-bru-usage` (it writes into the global config automatically).
 
-**方式二：本地路径**（开发仓库，主分支）：
+**Option 2: local path** (development repository, main branch):
 
 ```json
 { "plugins": ["/path/to/BlueRegionUsage/opencode-plugin"] }
 ```
 
-> V2 对本地目录只探测**包根**的 `server.ts` / `tui.ts` 入口垫片（不读 `exports` 映射），这两个文件已随仓库提供；server 与 TUI 能力由一条 `plugins` 条目同时注册，无需分文件配置。
+> For a local directory V2 only probes the `server.ts` / `tui.ts` entry shims at the **package root** (it does not read the `exports` map); these two files ship with the repository; the server and TUI capabilities are registered together by a single `plugins` entry, with no need for per-file configuration.
 
-**验证**：`opencode api get /api/plugin` 出现 `opencode-bru-usage` 且 `status: active`（`features.tui: true`）；TUI 侧栏出现「蓝区火山 token 用量」卡片；对话中 `/usage` 可用。
+**Verify**: `opencode api get /api/plugin` shows `opencode-bru-usage` with `status: active` (`features.tui: true`); the "BlueRegion Volcano token usage" card appears in the TUI sidebar; `/usage` works in a conversation.
 
-**卸载**：删除配置中的 `plugins` 条目。
+**Uninstall**: delete the `plugins` entry from the config.
 
-### V1 安装（opencode ≥ 1.17 且 ≤ 1.18）
+### V1 installation (opencode ≥ 1.17 and ≤ 1.18)
 
-前置要求：opencode ≥ 1.17（需 TUI 插件 `sidebar_content` slot 支持）。
+Prerequisite: opencode ≥ 1.17 (requires TUI plugin `sidebar_content` slot support).
 
-**方式一：npm**（务必固定 `legacy` 版本线）：
+**Option 1: npm** (be sure to pin the `legacy` version line):
 
 ```bash
-opencode plugin opencode-bru-usage@legacy   # 即 0.1.0（等价 @0.1.0）；不带 @legacy 会装到 V2 版而无法加载
+opencode plugin opencode-bru-usage@legacy   # i.e. 0.1.0 (equivalent to @0.1.0); without @legacy you would get the V2 version, which cannot be loaded
 ```
 
-**方式二：本地路径**（checkout V1 tag 后按原流程安装）：
+**Option 2: local path** (check out the V1 tag, then install the original way):
 
 ```bash
-git -C /path/to/BlueRegionUsage checkout opencode-plugin-v1   # 或 git clone -b opencode-plugin-v1 <本仓库地址>
+git -C /path/to/BlueRegionUsage checkout opencode-plugin-v1   # or git clone -b opencode-plugin-v1 <this repository's URL>
 cd opencode-plugin
-npm install          # 安装构建依赖（prepare 钩子会自动构建 dist/）
-opencode plugin /path/to/BlueRegionUsage/opencode-plugin      # 项目级（写入 .opencode/）
-opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # 全局（写入 ~/.config/opencode/）
+npm install          # install the build dependencies (the prepare hook builds dist/ automatically)
+opencode plugin /path/to/BlueRegionUsage/opencode-plugin      # project level (writes into .opencode/)
+opencode plugin -g /path/to/BlueRegionUsage/opencode-plugin   # global (writes into ~/.config/opencode/)
 ```
 
-**安装器做了什么**：`opencode plugin` 会自动检测双目标并分别注册：
+**What the installer does**: `opencode plugin` automatically detects both targets and registers each:
 
-| 端 | 写入文件 | 提供的能力 |
+| Side | File written | Capability provided |
 |---|---|---|
-| server | `opencode.json` 的 `plugin` 数组 | `bru_usage` 工具、`/usage` 命令、限额 toast |
-| TUI | `tui.json` 的 `plugin` 数组 | 侧栏 KPI 卡片 |
+| server | the `plugin` array of `opencode.json` | the `bru_usage` tool, the `/usage` command, limit toasts |
+| TUI | the `plugin` array of `tui.json` | the sidebar KPI card |
 
-**手动安装**：分别在两个配置文件的 `plugin` 数组中加入 `"opencode-bru-usage"`（npm）或目录绝对路径（本地）。
-依赖 `zod` 随包自动安装；`solid-js` / `@opentui/solid` 由 TUI 宿主注入，无需额外配置。
+**Manual installation**: add `"opencode-bru-usage"` (npm) or the absolute directory path (local) to the `plugin` array of each of the two config files.
+The `zod` dependency is installed with the package automatically; `solid-js` / `@opentui/solid` are injected by the TUI host and need no extra configuration.
 
-**验证**：重启 opencode 后侧栏出现「蓝区火山 token 用量」卡片；对话中执行 `/usage` 出现用量报告。
+**Verify**: after restarting opencode the "BlueRegion Volcano token usage" card appears in the sidebar; running `/usage` in a conversation produces a usage report.
 
-**卸载**：手动删除两个配置文件 `plugin` 数组中的对应条目即可。
+**Uninstall**: manually delete the corresponding entry from the `plugin` array of both config files.
 
-## 配置
+## Configuration
 
-配置分两类：**团队共享**（baseUrl、限额默认值——放在 plugin options 或环境变量）与**个人**（API Key——三种来源见下文）。
+Configuration comes in two kinds: **shared by the team** (baseUrl, default limits — put in plugin options or environment variables) and **personal** (the API Key — three sources, described below).
 
-### 1. baseUrl 与限额（团队共享）
+### 1. baseUrl and limits (shared by the team)
 
-`baseUrl` **已内置蓝区火山网关默认值**（ops API 仅部署于该网关，其他地址不支持），正常情况无需配置；options / 环境变量仍可覆盖（如 mock 联调，值需为网关域根、不含 `/v1` 后缀）。
+`baseUrl` **has the BlueRegion Volcano gateway default built in** (the ops API is deployed only on that gateway; other addresses are not supported), so normally no configuration is needed; options / environment variables can still override it (e.g. for mock integration; the value must be the gateway's domain root, without a `/v1` suffix).
 
-**plugin options**（`baseUrl` 可省略）：
+**plugin options** (`baseUrl` can be omitted):
 
-V2 —— 单一 `plugins` 字段，server 与 TUI 共用一份配置：
+V2 — a single `plugins` field, with server and TUI sharing one config:
 
 ```json
 {
@@ -139,7 +139,7 @@ V2 —— 单一 `plugins` 字段，server 与 TUI 共用一份配置：
 }
 ```
 
-V1 —— `opencode.json` 与 `tui.json` 的 `plugin` 数组需**同时**配置（元组形式）：
+V1 — the `plugin` arrays of `opencode.json` and `tui.json` must be configured **both** (in tuple form):
 
 ```json
 {
@@ -147,162 +147,162 @@ V1 —— `opencode.json` 与 `tui.json` 的 `plugin` 数组需**同时**配置�
 }
 ```
 
-`refreshMinutes`（仅 TUI 端需要）：侧栏自动刷新间隔，单位分钟，最小 1，默认 10。调小会线性放大网关/Prometheus 查询负载（每次刷新 5 个请求，含月度窗口的较重查询），且底层数据为分钟级聚合，低于 1~2 分钟基本无信息增益；改动需重启 opencode 生效。
+`refreshMinutes` (needed only on the TUI side): the sidebar's auto-refresh interval in minutes, minimum 1, default 10. Lowering it scales the gateway/Prometheus query load linearly (each refresh makes 5 requests, including the heavier query of the monthly window), and since the underlying data is aggregated per minute, going below 1~2 minutes gains essentially no information; changes take effect after restarting opencode.
 
-**或环境变量**（推荐团队统一写进 shell 配置）：
+**Or environment variables** (recommended for teams to write into their shell config uniformly):
 
-| 环境变量 | 说明 |
+| Environment variable | Description |
 |---|---|
-| `BRU_BASE_URL`（或 `BRU_GATEWAY_BASE_URL`） | 覆盖网关地址（可选，默认已内置火山网关） |
-| `BRU_DAILY_CREDIT_LIMIT` | 日 Credit 限额（可选，不设则不显示日进度条/不告警） |
-| `BRU_WEEKLY_CREDIT_LIMIT` | 周 Credit 限额（可选） |
-| `BRU_MONTHLY_CREDIT_LIMIT` | 月 Credit 限额（可选） |
+| `BRU_BASE_URL` (or `BRU_GATEWAY_BASE_URL`) | Override the gateway address (optional; the Volcano gateway is built in by default) |
+| `BRU_DAILY_CREDIT_LIMIT` | Daily Credit limit (optional; if unset, no daily progress bar is shown / no warning is raised) |
+| `BRU_WEEKLY_CREDIT_LIMIT` | Weekly Credit limit (optional) |
+| `BRU_MONTHLY_CREDIT_LIMIT` | Monthly Credit limit (optional) |
 
-### 2. 个人 API Key（多用户个性化）
+### 2. Personal API Key (per-user personalization)
 
-Key 有三种来源，**优先级从高到低**：
+There are three sources for the Key, **in descending priority**:
 
-| 来源 | 适用场景 |
+| Source | Applicable scenario |
 |---|---|
-| ① 用户文件 `~/.config/bru-usage/config.json` | 单人账户，持久化个人 Key / 限额（权限 0600） |
-| ② 环境变量 `BRU_API_KEY` | 临时覆盖、脚本化启动 |
-| ③ **项目 opencode.json 的 provider 自动识别** | 多人共用系统账户：每人项目里本就有自己的 provider key，插件自动复用与网关同源的那个 |
+| ① User file `~/.config/bru-usage/config.json` | A single-user account; persists the personal Key / limits (mode 0600) |
+| ② Environment variable `BRU_API_KEY` | Temporary override, scripted startup |
+| ③ **Auto-detection from the provider in the project's opencode.json** | Several people sharing a system account: each person's project already has their own provider key, and the plugin automatically reuses the one with the same origin as the gateway |
 
-**方式 ③（推荐，零额外配置）**：插件读取当前目录向上最多 8 级的 `opencode.json(c)` / `.opencode/opencode.json(c)` 以及全局配置，在 `provider` 表里找 `options.baseURL` 与插件网关**同源**的条目，其 `options.apiKey` 即用量身份 —— 与 opencode 调模型用的是同一把 key，归属天然一致：
+**Option ③ (recommended, zero extra configuration)**: the plugin reads `opencode.json(c)` / `.opencode/opencode.json(c)` up to 8 levels up from the current directory, as well as the global config, and looks in the `provider` table for an entry whose `options.baseURL` has the **same origin** as the plugin's gateway; its `options.apiKey` is the usage identity — the very same key opencode uses to call models, so attribution is naturally consistent:
 
 ```jsonc
-// 项目 opencode.json —— 通常你已经为了调模型而配好了
+// project opencode.json — usually you have already configured this for calling models
 {
   "provider": {
-    "火山AI网关": {
+    "volcano-ai-gateway": {
       "npm": "@ai-sdk/openai-compatible",
       "options": {
-        "baseURL": "https://你的网关域名/v1",
-        "apiKey": "你的个人Key"
+        "baseURL": "https://your-gateway-domain/v1",
+        "apiKey": "your-personal-key"
       }
     }
   }
 }
 ```
 
-**方式 ①**：直接编辑 `~/.config/bru-usage/config.json`：
+**Option ①**: edit `~/.config/bru-usage/config.json` directly:
 
 ```json
 {
-  "apiKey": "你的个人Key",
+  "apiKey": "your-personal-key",
   "dailyCreditLimit": 150,
   "weeklyCreditLimit": 300,
   "monthlyCreditLimit": 1000
 }
 ```
 
-**方式 ②**：
+**Option ②**:
 
 ```bash
-export BRU_API_KEY="你的个人Key"    # 写进 ~/.bashrc 或启动时内联
+export BRU_API_KEY="your-personal-key"    # put it in ~/.bashrc or inline it at startup
 ```
 
-**agent 代劳（login action）**：在 opencode 里直接说
+**Let the agent do it (login action)**: just say in opencode
 
-> 帮我配置蓝区用量，key 是 xxx，日限额 150
+> Set up BlueRegion usage for me, the key is xxx, daily limit 150
 
-agent 会调用 `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":150}` 写入用户文件（Key 脱敏回显，可同时带周/月限额）。
-注意：Key 会经过对话内容，介意的话手动编辑配置文件；**多人共用同一系统账户时不要用 login**（写入的是共享文件，会影响所有人）。
+The agent will call `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":150}` to write the user file (the Key is echoed masked; weekly/monthly limits can be included at the same time).
+Note: the Key passes through the conversation content; if that bothers you, edit the config file by hand; **do not use login when several people share the same system account** (it writes a shared file and would affect everyone).
 
-### 3. 配置优先级
+### 3. Configuration priority
 
-| 字段 | 顺序（高 → 低） |
+| Field | Order (high → low) |
 |---|---|
-| `apiKey` | 用户文件 > 环境变量 > 项目/全局 opencode.json provider（网关同源自动识别）> plugin options |
-| 各项限额 | 用户文件 > 环境变量 > plugin options |
-| `baseUrl` | plugin options > 环境变量 `BRU_BASE_URL` > 内置火山网关默认值 |
+| `apiKey` | user file > environment variable > project/global opencode.json provider (auto-detected by same origin with the gateway) > plugin options |
+| each limit | user file > environment variable > plugin options |
+| `baseUrl` | plugin options > environment variable `BRU_BASE_URL` > built-in Volcano gateway default |
 
-未配置 Key 时侧栏显示指引，`bru_usage` 与 `/usage` 返回配置说明；配置好后无需重启（侧栏 10 分钟自动刷新，工具/命令即时生效）。
+When no Key is configured the sidebar shows guidance, and `bru_usage` and `/usage` return configuration instructions; once configured no restart is needed (the sidebar auto-refreshes every 10 minutes, and the tool/command take effect immediately).
 
-### 4. 典型场景
+### 4. Typical scenarios
 
-**场景 A：单人机器（推荐组合）**
+**Scenario A: a single-user machine (recommended combination)**
 
-- `~/.config/bru-usage/config.json` 放个人 Key + 限额（全局 plugin options 甚至可以完全为空 —— baseUrl 已内置）
-- 或者什么都不配 —— 只要项目 `opencode.json` 里有网关 provider，Key 自动识别，限额走全局 options
+- Put the personal Key + limits in `~/.config/bru-usage/config.json` (the global plugin options can even be completely empty — the baseUrl is built in)
+- Or configure nothing at all — as long as the project's `opencode.json` has a gateway provider, the Key is auto-detected, and the limits come from the global options
 
-**场景 B：多人共用 root 账户（本插件的目标场景）**
+**Scenario B: several people sharing a root account (this plugin's target scenario)**
 
-- 全局 plugin options：只放限额默认值（团队共享，**不放任何 Key**；baseUrl 已内置可省略）
-- `~/.config/bru-usage/config.json`：只放团队统一的限额（不放 Key —— 它是所有人共享的文件）
-- 每人：项目 `opencode.json` 的网关 provider 里放自己的 Key（调模型本来就要配），插件自动识别
-- 切换身份：在对应项目目录下启动 opencode 即可；临时换 key 可内联 `BRU_API_KEY=xxx opencode`
+- Global plugin options: only the default limits (shared by the team, **no Key of any kind**; the baseUrl is built in and can be omitted)
+- `~/.config/bru-usage/config.json`: only the team's uniform limits (no Key — it is a file shared by everyone)
+- Each person: put their own Key in the gateway provider of the project's `opencode.json` (needed anyway for calling models), and the plugin detects it automatically
+- Switching identity: just start opencode in the corresponding project directory; to swap the key temporarily, inline `BRU_API_KEY=xxx opencode`
 
-> 提示：共享系统账户下密钥无法互相保密（都是 root），个性化的意义在于**用量归属各自独立计费**。
+> Note: under a shared system account keys cannot be kept secret from one another (everyone is root); the point of personalization is that **usage is attributed and billed to each person independently**.
 
-## 使用
+## Usage
 
-| 入口 | 用法 |
+| Entry | How to use |
 |---|---|
-| 侧栏 | 打开 opencode 即常驻显示，10 分钟自动刷新 |
-| 命令 | `/usage`（今日）、`/usage week`、`/usage month` |
-| 工具 | `bru_usage {"window":"week"}`；不传 `window` 默认 `today` |
-| 工具登录 | `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":150}` |
+| Sidebar | Shown permanently once opencode is open, auto-refreshed every 10 minutes |
+| Command | `/usage` (today), `/usage week`, `/usage month` |
+| Tool | `bru_usage {"window":"week"}`; `window` defaults to `today` when omitted |
+| Tool login | `bru_usage {"action":"login","apiKey":"...","dailyCreditLimit":150}` |
 
-## Credit 计费说明
+## Credit billing notes
 
-优先使用服务端算好的窗口 Credit（新口径，与面板 `sumCredit` 一致）：
+The window Credit computed server-side is used first (the new basis, consistent with the panel's `sumCredit`):
 
 ```
-credit = Σ 每模型 Σ 每天 [ (未命中×输入目录价 + 命中×缓存目录价 + 输出×输出目录价) × 厂商折扣 ]
+credit = Σ over models Σ over days [ (miss × input catalog price + hit × cached catalog price + output × output catalog price) × vendor discount ]
 ```
 
-- 数据源：`by-model` 行内 `credit` 字段（服务端按日生效价目与折扣计量）；目录单价单位为 Credit/百万 Tokens
-- 兼容回退：旧后端无行级 `credit` 时，按**模型 × 按天分段系数**估算——系数来自网关 `/v1/models` 的 `credit` 与 `credit_history` 分段（`from` 日期起生效），插件按 `from ≤ 当日` 回溯
-- 两种口径都取不到的模型不计入（侧栏 Credit 显示 `--`）
+- Data source: the `credit` field within the `by-model` row (metered server-side by the price list and discount in effect each day); the catalog unit price is in Credit per million Tokens
+- Compatibility fallback: when an old backend has no row-level `credit`, it is estimated by **model × per-day segmented coefficients** — the coefficients come from the `credit` and `credit_history` segments of the gateway's `/v1/models` (effective from the `from` date), and the plugin looks back by `from ≤ that day`
+- Models for which neither basis yields a value are not counted (the sidebar Credit shows `--`)
 
-## 本地开发
+## Local development
 
 ```bash
 npm install
 npm run typecheck        # tsc --noEmit
-npm run build            # Babel 转译 → dist/
+npm run build            # Babel transpile → dist/
 
-# 起 mock 后端联调（无需真实网关）
+# Start a mock backend for integration (no real gateway needed)
 cd .. && VEFAAS_OPS_MOCK=1 VEFAAS_PORT=8899 python3 functions/ops/vefaas_ops.py
 BRU_BASE_URL=http://127.0.0.1:8899 BRU_API_KEY=api-key-t006localdev opencode
 
-# 打包验证（prepare 钩子自动构建）
+# Packaging check (the prepare hook builds automatically)
 npm pack
 ```
 
-V1 版本线由 Babel 逐文件转译（`babel-preset-solid` + `preset-typescript`）构建 `dist/`，产物保留 `solid-js` / `@opentui/solid` / `zod` 裸导入，由 opencode 宿主在运行时解析（`@opentui/solid` 与 `solid-js` 由 TUI 宿主注入，`zod` 随包安装）；**V2 不走构建**，直接加载 TS 源码。
+The V1 version line builds `dist/` by transpiling file by file with Babel (`babel-preset-solid` + `preset-typescript`); the output keeps the bare imports of `solid-js` / `@opentui/solid` / `zod`, which the opencode host resolves at runtime (`@opentui/solid` and `solid-js` are injected by the TUI host, and `zod` is installed with the package); **V2 has no build** and loads the TS sources directly.
 
-## 常见问题
+## FAQ
 
-**侧栏没有出现？**
-V2：确认配置的 `plugins` 数组含本插件（`opencode api get /api/plugin` 应有 `active` 且 `features.tui: true`），本地路径需指向含根入口垫片的仓库目录。V1：确认 `tui.json` 的 `plugin` 数组含本插件且版本固定为 `@legacy`。两代版本线须匹配（V2 ↔ `1.x`、V1 ↔ `0.1.0`）；改完配置需重启 opencode。
+**The sidebar does not appear?**
+V2: confirm that the configured `plugins` array contains this plugin (`opencode api get /api/plugin` should show `active` and `features.tui: true`), and that a local path points at the repository directory that contains the root entry shims. V1: confirm that the `plugin` array of `tui.json` contains this plugin and the version is pinned to `@legacy`. The two version lines must match (V2 ↔ `1.x`, V1 ↔ `0.1.0`); after changing the config, restart opencode.
 
-**侧栏显示「未配置：BRU_API_KEY」？**
-按 [个人 API Key](#2-个人-api-key多用户个性化) 三种来源任选其一；最常见的原因是项目 `opencode.json` 里没有与网关同源的 provider（`options.baseURL` 域名须与插件 `baseUrl` 一致）。
+**The sidebar shows "Not configured: BRU_API_KEY"?**
+Pick any one of the three sources in [Personal API Key](#2-personal-api-key-per-user-personalization); the most common cause is that the project's `opencode.json` has no provider with the same origin as the gateway (the `options.baseURL` domain must match the plugin's `baseUrl`).
 
-**查询报 401 / unauthorized？**
-识别到的 Key 与网关不匹配：检查是否匹配到了错误的 provider（同源判断基于 baseURL 域名），或 Key 已过期。
+**The query reports 401 / unauthorized?**
+The detected Key does not match the gateway: check whether the wrong provider was matched (same-origin matching is based on the baseURL domain), or whether the Key has expired.
 
-**Credit 显示 `--`？**
-网关 `/v1/models` 未返回该窗口内模型的系数；或 `by-model` 接口不可用（插件会降级跳过）。
+**Credit shows `--`?**
+The gateway's `/v1/models` did not return coefficients for the models in that window; or the `by-model` endpoint is unavailable (the plugin degrades by skipping it).
 
-**toast 没弹？**
-需要先配置对应限额；只在会话空闲（`session.idle`）时检查；同级别告警 30 分钟内不重复。
+**The toast did not pop up?**
+The corresponding limit must be configured first; the check only happens when the session is idle (`session.idle`); warnings of the same level are not repeated within 30 minutes.
 
-## 结构
+## Structure
 
 ```
-server.ts          V2 server 入口垫片（本地目录探测 → src/server.ts）
-tui.ts             V2 TUI 入口垫片（本地目录探测 → src/tui.tsx）
-src/shared.ts      配置解析（用户文件 > env > provider 识别 > options）、API 拉取、Credit 估算、格式化（两代共用）
-src/server.ts      V2 server 插件（Plugin.define：bru_usage 工具（query/login）、/usage 命令、session.idle 三档限额 toast）
-src/tui.tsx        V2 TUI 插件（Plugin.define：侧栏 KPI 组件，日/周/月进度条）
-command/usage.md   /usage 命令 fallback 模板（config hook 注入失败时手动安装用）
-build.mjs          Babel 构建脚本（仅 V1 版本线发布时构建 dist/；V2 直接加载 TS 源码）
+server.ts          V2 server entry shim (local directory probing → src/server.ts)
+tui.ts             V2 TUI entry shim (local directory probing → src/tui.tsx)
+src/shared.ts      config resolution (user file > env > provider detection > options), API fetching, Credit estimation, formatting (shared by both generations)
+src/server.ts      V2 server plugin (Plugin.define: the bru_usage tool (query/login), the /usage command, session.idle three-tier limit toasts)
+src/tui.tsx        V2 TUI plugin (Plugin.define: the sidebar KPI component, daily/weekly/monthly progress bars)
+command/usage.md   fallback template for the /usage command (for manual installation when injection via the config hook fails)
+build.mjs          Babel build script (builds dist/ only when publishing the V1 version line; V2 loads the TS sources directly)
 ```
 
-> V1 版源码（`{ id, server }` / `{ id, tui }` 导出 + zod schema）固定在 git tag `opencode-plugin-v1`，与主分支互不干扰。
+> The V1 source (`{ id, server }` / `{ id, tui }` exports + zod schema) is pinned at git tag `opencode-plugin-v1`, independent of the main branch.
 
 ## License
 

@@ -1,8 +1,8 @@
 /**
- * 构建脚本：Babel 逐文件转译（对齐 opentui 运行时对源码插件的转译配置）
- * - src/shared.ts / src/server.ts → preset-typescript 剥离类型，保留 ESM import
- * - src/tui.tsx → 额外经 babel-preset-solid（moduleName @opentui/solid，generate universal）
- * 产物保留 solid-js / @opentui/solid 裸导入，由 TUI 宿主在运行时重写为内置模块。
+ * Build script: transpile file by file with Babel (aligned with the opentui runtime's transpile config for source plugins)
+ * - src/shared.ts / src/server.ts → preset-typescript strips types, keeping ESM imports
+ * - src/tui.tsx → additionally goes through babel-preset-solid (moduleName @opentui/solid, generate universal)
+ * The artifacts keep the bare solid-js / @opentui/solid imports, which the TUI host rewrites to built-in modules at runtime.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"

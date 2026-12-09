@@ -1,19 +1,19 @@
 /**
- * opencode-bru-usage · TUI 插件入口（OpenCode V2 CLI 插件 API）
- * 在会话侧栏渲染蓝区火山网关（BlueRegionUsage）token 用量 KPI：
- *   蓝区火山 token 用量
+ * opencode-bru-usage · TUI plugin entry (OpenCode V2 CLI plugin API)
+ * Renders the BlueRegion Volcano gateway (BlueRegionUsage) token usage KPIs in the session sidebar:
+ *   BlueRegion Volcano token usage
  *   24.7M tokens
- *   请求 173 · 缓存 96.5%
+ *   Requests 173 · Cache 96.5%
  *
- *   日  48.98 / 150   ████████████  33%
- *   周  55.30 / 500   █░░░░░░░░░░░  11%
- *   月 120.44 / 1000  █░░░░░░░░░░░  12%
+ *   D   48.98 / 150   ████████████  33%
+ *   W   55.30 / 500   █░░░░░░░░░░░  11%
+ *   M  120.44 / 1000  █░░░░░░░░░░░  12%
  *
  *   · glm-5.3           99%
  *
- *   14:32 更新
- * 数据每 10 分钟自动刷新；未配置 / 加载中 / 失败均有独立展示态。
- * 另监听 session.idle：日/周/月限额 80%/100% 弹 toast 告警（V2 server 插件无 toast API，迁到 TUI 端）。
+ *   Updated 14:32
+ * Data refreshes automatically every 10 minutes; not configured / loading / failed each have their own display state.
+ * It also listens to session.idle: when the daily/weekly/monthly limit reaches 80%/100%, a toast warning pops up (V2 server plugins have no toast API, so it moved to the TUI side).
  */
 import { createSignal, onCleanup } from "solid-js"
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
@@ -58,7 +58,7 @@ function timeOfDay(ms: number): string {
   return p(d.getHours()) + ":" + p(d.getMinutes())
 }
 
-/** 刷新间隔（分钟）：options.refreshMinutes，最小 1，默认 10 */
+/** Refresh interval (minutes): options.refreshMinutes, minimum 1, default 10 */
 function refreshMinutesOf(options?: Record<string, unknown>): number {
   const v = Number((options as any)?.refreshMinutes)
   return Number.isFinite(v) && v >= 1 ? v : 10
@@ -70,7 +70,7 @@ function BruUsageWidget(props: { options?: Record<string, unknown> }) {
   const [state, setState] = createSignal<WidgetState>({ status: "loading" })
 
   async function refresh() {
-    // 每次刷新重新解析配置：bru_usage login / 手动改配置后，侧栏可在下一轮自愈
+    // re-resolve the config on every refresh: after bru_usage login / a manual config edit, the sidebar can heal itself on the next round
     const resolved = resolveConfig(props.options)
     if (!resolved.ok) {
       setState({ status: "unconfigured", missing: resolved.missing })
@@ -109,26 +109,26 @@ function BruUsageWidget(props: { options?: Record<string, unknown> }) {
 
   return (
     <box flexDirection="column" gap={1} flexShrink={0}>
-      <text fg={theme().text.base}>蓝区火山 token 用量</text>
+      <text fg={theme().text.base}>BlueRegion Volcano token usage</text>
       {(() => {
         const s = state()
         if (s.status === "unconfigured") {
           return (
             <box flexDirection="column">
-              <text fg={theme().text.muted}>未配置：{s.missing.join("、")}</text>
-              <text fg={theme().text.muted}>设 BRU_API_KEY，或项目 opencode.json 配网关 provider</text>
+              <text fg={theme().text.muted}>Not configured: {s.missing.join(", ")}</text>
+              <text fg={theme().text.muted}>Set BRU_API_KEY, or configure the gateway provider in the project's opencode.json</text>
             </box>
           )
         }
         if (s.status === "loading") {
-          return <text fg={theme().text.muted}>加载中…</text>
+          return <text fg={theme().text.muted}>Loading…</text>
         }
         if (s.status === "error") {
-          return <text fg={theme().text.feedback.error.base}>查询失败：{trimMessage(s.message)}</text>
+          return <text fg={theme().text.feedback.error.base}>Query failed: {trimMessage(s.message)}</text>
         }
         const k = s.snap
         const creditLimitKeys = { today: "daily", week: "weekly", month: "monthly" } as const
-        const labels = { today: "日", week: "周", month: "月" } as const
+        const labels = { today: "D ", week: "W ", month: "M " } as const
         const creditRows = (["today", "week", "month"] as const).map((w) => {
           const limit = s.limits[creditLimitKeys[w]]
           const credit = s.credits[w]
@@ -152,7 +152,7 @@ function BruUsageWidget(props: { options?: Record<string, unknown> }) {
             <box flexDirection="column">
               <text fg={theme().text.base}>{abbrev(k.summary.total_tokens)} tokens</text>
               <text fg={theme().text.muted}>
-                请求 {k.summary.request_count} · 缓存 {hitRate(k.summary.cache_hit_rate)}
+                Requests {k.summary.request_count} · Cache {hitRate(k.summary.cache_hit_rate)}
               </text>
             </box>
             <box flexDirection="column">
@@ -177,7 +177,7 @@ function BruUsageWidget(props: { options?: Record<string, unknown> }) {
                 })}
               </box>
             ) : null}
-            <text fg={theme().text.muted}>{timeOfDay(k.fetchedAt)} 更新</text>
+            <text fg={theme().text.muted}>Updated {timeOfDay(k.fetchedAt)}</text>
           </box>
         )
       })()}
@@ -185,12 +185,12 @@ function BruUsageWidget(props: { options?: Record<string, unknown> }) {
   )
 }
 
-/** toast 节流：同级别告警 30 分钟内不重复 */
+/** toast throttling: warnings of the same level are not repeated within 30 minutes */
 const TOAST_THROTTLE_MS = 30 * 60 * 1000
 let lastToastAt = 0
 let lastToastLevel = ""
 
-/** 限额检查：今日/本周/本月 credit 任一超过阈值（80% 预警 / 100% 超限）时 toast 告警 */
+/** Limit check: when any of today/this week/this month credit exceeds the threshold (80% warning / 100% exceeded), show a toast warning */
 async function quotaAlert(context: Plugin.Context) {
   const { ok, config } = resolveConfig(context.options as Record<string, unknown>)
   if (!ok) return
@@ -206,7 +206,8 @@ async function quotaAlert(context: Plugin.Context) {
     const worst = active.reduce((a, b) => ((b.pct as number) > (a.pct as number) ? b : a))
     const pct = worst.pct as number
     if (pct < 80) return
-    const label = worst.w === "today" ? "今日" : worst.w === "week" ? "本周" : "本月"
+    const label = worst.w === "today" ? "Today's" : worst.w === "week" ? "This week's" : "This month's"
+    const limitName = worst.w === "today" ? "daily" : worst.w === "week" ? "weekly" : "monthly"
     const now = Date.now()
     const over = pct >= 100
     const level = over ? "over" : "near"
@@ -214,26 +215,26 @@ async function quotaAlert(context: Plugin.Context) {
     lastToastAt = now
     lastToastLevel = level
     context.ui.toast.show({
-      title: over ? "蓝区火山用量告警" : "蓝区火山用量提醒",
+      title: over ? "BlueRegion Volcano usage alert" : "BlueRegion Volcano usage reminder",
       message: over
-        ? `${label} Credit ${creditText(worst.credit)} 已超${label}限额 ${creditText(worst.limit)}（${pct.toFixed(0)}%）`
-        : `${label} Credit ${creditText(worst.credit)} / ${label}限额 ${creditText(worst.limit)}（${pct.toFixed(0)}%）`,
+        ? `${label} Credit ${creditText(worst.credit)} has exceeded the ${limitName} limit ${creditText(worst.limit)} (${pct.toFixed(0)}%)`
+        : `${label} Credit ${creditText(worst.credit)} / ${limitName} limit ${creditText(worst.limit)} (${pct.toFixed(0)}%)`,
       variant: over ? "error" : "warning",
     })
   } catch {
-    /* 告警失败静默，不影响 opencode */
+    /* alert failures are silent and do not affect opencode */
   }
 }
 
 export default Plugin.define({
   id: "opencode-bru-usage",
   setup(context) {
-    // 侧栏 KPI 卡片
+    // sidebar KPI card
     const unregister = context.ui.slot({
       append: "sidebar.content",
       render: () => <BruUsageWidget options={context.options} />,
     })
-    // session.idle → 限额 toast（节流 + 静默失败）
+    // session.idle → limit toast (throttled + silent on failure)
     const offIdle = context.data.on("session.idle", () => {
       void quotaAlert(context)
     })

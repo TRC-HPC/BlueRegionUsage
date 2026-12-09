@@ -1,31 +1,31 @@
-# ===== 用户私有配置（含 API Key，严禁提交；仅锚定 panel 根下的 config.js，勿误伤 js/config.js 核心模块）=====
+# ===== User-private config (contains the API Key, must never be committed; only anchors config.js at the root of panel, taking care not to hit the js/config.js core module) =====
 /panel/config.js
 .env
 .env.*
 !.env.example
 
-# ===== 数据与产物 =====
+# ===== Data and build artifacts =====
 *.db
 *.sqlite
 deploy.zip
 *.log
 release/
 
-# ===== 非开源范围的函数与交接文档（models 与具体模型目录/计量系数耦合，echo 为一次性探针，HANDOFF 为会话交接）=====
+# ===== Functions and handoff docs outside the open-source scope (models is coupled to the concrete model catalog/metering coefficients, echo is a one-off probe, HANDOFF is a session handoff) =====
 functions/models/
 functions/echo/
 HANDOFF.md
 
-# ===== 厂商折扣表（商务敏感，严禁提交；模板见 discount.example.json）=====
+# ===== Vendor discount table (commercially sensitive, must never be committed; see discount.example.json for the template) =====
 /functions/ops/discount.json
 
 # ===== Python =====
 __pycache__/
 *.pyc
 
-# ===== 系统 =====
+# ===== System =====
 .DS_Store
 Thumbs.db
 
-# ===== 用户私有配置（含真实 API Key，严禁入库；panel 端密钥见上方 /panel/config.js 条目）=====
+# ===== User-private config (contains the real API Key, must never be committed; for the panel-side key see the /panel/config.js entry above) =====
 opencode.json

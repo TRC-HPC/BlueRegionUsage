@@ -1,21 +1,21 @@
 /**
- * 数字 / 百分比 / 延迟 / 日期格式化工具
- * - 卡片与坐标轴用缩写（wan / intl 两种风格）
- * - tooltip 与表格永远显示完整千分位
+ * Number / percentage / latency / date formatting utilities
+ * - cards and axes use abbreviations (two styles: wan / intl)
+ * - tooltips and tables always show the full thousands-separated number
  */
 (function () {
   'use strict';
 
-  /** 千分位完整数字，如 2,453,824；非法值返回 -- */
+  /** Full number with thousands separators, e.g. 2,453,824; invalid values return -- */
   function fullNumber(n) {
     if (n === null || n === undefined || !isFinite(Number(n))) return '--';
     return Number(n).toLocaleString('en-US');
   }
 
   /**
-   * 大数字缩写
-   * wan 模式：<1万 原值千分位；>=1万 x.x 万；>=1亿 x.xx 亿
-   * intl 模式：K / M / B
+   * Large-number abbreviation
+   * wan mode: <1 wan (10^4) the raw value with thousands separators; >=1 wan x.x wan; >=1 yi (10^8) x.xx yi
+   * intl mode: K / M / B
    */
   function abbrev(n, style) {
     if (n === null || n === undefined || !isFinite(Number(n))) return '--';
@@ -28,28 +28,28 @@
       if (n >= 1e3) return neg + (n / 1e3).toFixed(1) + 'K';
       return neg + String(Math.round(n));
     }
-    // 默认 wan
-    if (n >= 1e8) return neg + (n / 1e8).toFixed(2) + ' 亿';
-    if (n >= 1e4) return neg + (n / 1e4).toFixed(1) + ' 万';
+    // default wan
+    if (n >= 1e8) return neg + (n / 1e8).toFixed(2) + ' yi';
+    if (n >= 1e4) return neg + (n / 1e4).toFixed(1) + ' wan';
     return neg + Number(n).toLocaleString('en-US');
   }
 
   /**
-   * 缓存命中率：输入比例（0-1），输出 1 位小数百分比
-   * 分母为 0 / 空值时显示 --
+   * Cache hit rate: input ratio (0-1), output as a percentage with 1 decimal
+   * When the denominator is 0 / empty, shows --
    */
   function hitRate(ratio) {
     if (ratio === null || ratio === undefined || !isFinite(Number(ratio))) return '--';
     return (Number(ratio) * 100).toFixed(1) + '%';
   }
 
-  /** 由分子分母计算命中率，分母为 0 时返回 -- */
+  /** Compute the hit rate from numerator and denominator; returns -- when the denominator is 0 */
   function hitRateOf(cached, req) {
     if (!req || !isFinite(Number(req)) || Number(req) <= 0) return '--';
     return hitRate(Number(cached || 0) / Number(req));
   }
 
-  /** TTFT：<1000ms 显示 xxx ms，>=1s 显示 x.xx s */
+  /** TTFT: <1000ms shows xxx ms, >=1s shows x.xx s */
   function latency(ms) {
     if (ms === null || ms === undefined || !isFinite(Number(ms))) return '--';
     ms = Number(ms);
@@ -58,8 +58,8 @@
   }
 
   /**
-   * Credit 用量（估算值）：2 位小数千分位；0 < v < 0.01 显示 <0.01
-   * Credit = 总 Tokens ÷ 1e6 × 模型 Credit 系数
+   * Credit usage (estimated value): 2 decimals with thousands separators; 0 < v < 0.01 shows <0.01
+   * Credit = total Tokens / 1e6 x the model's Credit coefficient
    */
   function credit(v) {
     if (v === null || v === undefined || !isFinite(Number(v))) return '--';
@@ -68,14 +68,14 @@
     return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
-  /** '2026-09-05' -> '09-05'，趋势图横轴用 */
+  /** '2026-09-05' -> '09-05', used for the trend chart's x-axis */
   function shortDate(iso) {
     if (!iso || typeof iso !== 'string') return '';
     var m = iso.match(/^\d{4}-(\d{2}-\d{2})/);
     return m ? m[1] : iso;
   }
 
-  /** 秒级时间戳 -> 'HH:MM:SS' */
+  /** Seconds timestamp -> 'HH:MM:SS' */
   function timeOfDay(epochSec) {
     if (!epochSec || !isFinite(Number(epochSec))) return '--';
     var d = new Date(Number(epochSec) * 1000);
@@ -83,14 +83,14 @@
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   }
 
-  /** Date -> 'YYYY-MM-DD'，CSV 文件名用 */
+  /** Date -> 'YYYY-MM-DD', used for CSV file names */
   function todayStr(d) {
     d = d || new Date();
     function p(x) { return (x < 10 ? '0' : '') + x; }
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
 
-  /** 秒级时间戳 -> 'HH:00'，分时图横轴用 */
+  /** Seconds timestamp -> 'HH:00', used for the hourly chart's x-axis */
   function hourLabel(epochSec) {
     if (!epochSec || !isFinite(Number(epochSec))) return '';
     var d = new Date(Number(epochSec) * 1000);
@@ -98,8 +98,8 @@
   }
 
   /**
-   * 环比变化（比值）：当前值与上一周期值比较，返回 { text, dir }
-   * dir: 1 升 / -1 降 / 0 持平；基准为 0 或空值时返回 null（不展示）
+   * Period-over-period change (ratio): compares the current value with the previous period's value, returning { text, dir }
+   * dir: 1 up / -1 down / 0 flat; returns null (not shown) when the baseline is 0 or empty
    */
   function pctChange(cur, prev) {
     cur = Number(cur); prev = Number(prev);
@@ -109,7 +109,7 @@
     return { text: (d >= 0 ? '+' : '') + (d * 100).toFixed(1) + '%', dir: dir };
   }
 
-  /** 比率环比（百分点差）：如命中率 32.1% vs 30.0% -> '+2.1pp' */
+  /** Rate period-over-period (percentage-point difference): e.g. hit rate 32.1% vs 30.0% -> '+2.1pp' */
   function ppChange(cur, prev) {
     cur = Number(cur); prev = Number(prev);
     if (!isFinite(cur) || !isFinite(prev)) return null;
@@ -118,7 +118,7 @@
     return { text: (d >= 0 ? '+' : '') + d.toFixed(1) + 'pp', dir: dir };
   }
 
-  /** API Key 脱敏：保留前 11 位与后 2 位，如 api-key-t006••••56 */
+  /** API Key masking: keep the first 11 and last 2 characters, e.g. api-key-t006••••56 */
   function maskKey(key) {
     if (!key) return '';
     key = String(key);
@@ -127,7 +127,7 @@
     return key.slice(0, 11) + '••••' + key.slice(-2);
   }
 
-  /** Date -> 'YYYY-MM-DD HH:MM'，模型目录缓存同步时间用 */
+  /** Date -> 'YYYY-MM-DD HH:MM', used for the model catalog cache sync time */
   function dateTime(d) {
     if (!d || !(d instanceof Date) || isNaN(d.getTime())) return '--';
     function p(x) { return (x < 10 ? '0' : '') + x; }

@@ -1,6 +1,6 @@
 /**
- * 配置读取 / 校验 / localStorage 覆盖
- * 优先级：localStorage > config.js（window.APP_CONFIG）
+ * Config reading / validation / localStorage override
+ * Priority: localStorage > config.js (window.APP_CONFIG)
  */
 (function () {
   'use strict';
@@ -16,7 +16,7 @@
     monthlyCreditLimit: null
   };
 
-  /** 读取 localStorage 中的覆盖配置（无则返回 null） */
+  /** Read the override config from localStorage (returns null if none) */
   function readLocal() {
     try {
       var raw = window.localStorage.getItem(STORAGE_KEY);
@@ -24,11 +24,11 @@
       var obj = JSON.parse(raw);
       return (obj && typeof obj === 'object') ? obj : null;
     } catch (e) {
-      return null; // localStorage 不可用或内容损坏时静默降级
+      return null; // degrade silently when localStorage is unavailable or its content is corrupt
     }
   }
 
-  /** 合并配置：localStorage 覆盖 config.js，再补默认值 */
+  /** Merge config: localStorage overrides config.js, then fill in defaults */
   function load() {
     var fileCfg = (typeof window.APP_CONFIG === 'object' && window.APP_CONFIG) || {};
     var localCfg = readLocal() || {};
@@ -44,8 +44,8 @@
   }
 
   /**
-   * 校验配置，返回 { ok, errors: string[], cfg }
-   * gatewayBaseUrl 必须是合法 http(s) URL；apiKey 必填
+   * Validate the config, returning { ok, errors: string[], cfg }
+   * gatewayBaseUrl must be a valid http(s) URL; apiKey is required
    */
   function validate(cfg) {
     var errors = [];
@@ -53,46 +53,46 @@
 
     var base = (cfg.gatewayBaseUrl || '').trim();
     if (!base) {
-      errors.push('网关地址（gatewayBaseUrl）必填');
+      errors.push('Gateway URL (gatewayBaseUrl) is required');
     } else {
       try {
         var u = new URL(base);
         if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-          errors.push('网关地址必须是 http(s) URL');
+          errors.push('The gateway URL must be an http(s) URL');
         }
       } catch (e) {
-        errors.push('网关地址不是合法 URL');
+        errors.push('The gateway URL is not a valid URL');
       }
     }
 
     if (!(cfg.apiKey || '').trim()) {
-      errors.push('API Key（apiKey）必填');
+      errors.push('API Key (apiKey) is required');
     }
 
     var days = Number(cfg.trendDays);
     if (cfg.trendDays !== undefined && cfg.trendDays !== '') {
-      if (!isFinite(days) || days < 1 || days > 15) errors.push('trendDays 必须在 1-15 之间');
+      if (!isFinite(days) || days < 1 || days > 15) errors.push('trendDays must be between 1 and 15');
     }
 
     if (cfg.theme && ['auto', 'light', 'dark'].indexOf(cfg.theme) < 0) {
-      errors.push('theme 只能是 auto / light / dark');
+      errors.push('theme must be one of auto / light / dark');
     }
     if (cfg.numberStyle && ['wan', 'intl'].indexOf(cfg.numberStyle) < 0) {
-      errors.push('numberStyle 只能是 wan / intl');
+      errors.push('numberStyle must be one of wan / intl');
     }
 
-    // 限额类字段：空表示不限，否则必须是非负数字
+    // limit fields: empty means unlimited, otherwise it must be a non-negative number
     ['dailyCreditLimit', 'weeklyCreditLimit', 'monthlyCreditLimit'].forEach(function (k) {
       var raw = cfg[k];
       if (raw === undefined || raw === null || raw === '') return;
       var n = Number(raw);
-      if (!isFinite(n) || n < 0) errors.push(k + ' 必须是非负数字');
+      if (!isFinite(n) || n < 0) errors.push(k + ' must be a non-negative number');
     });
 
     return { ok: errors.length === 0, errors: errors, cfg: cfg };
   }
 
-  /** 保存到 localStorage（记住配置） */
+  /** Save to localStorage (remember the config) */
   function saveLocal(cfg) {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
@@ -102,12 +102,12 @@
     }
   }
 
-  /** 清除 localStorage 覆盖配置 */
+  /** Clear the localStorage override config */
   function clearLocal() {
     try { window.localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
   }
 
-  /** 是否存在 localStorage 覆盖配置 */
+  /** Whether a localStorage override config exists */
   function hasLocal() {
     return readLocal() !== null;
   }

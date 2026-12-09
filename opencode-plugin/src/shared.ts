@@ -1,7 +1,7 @@
 /**
- * BlueRegionUsage × opencode 插件共享层
- * 配置解析（共享 options / 环境变量 / 用户级文件）/ 网关 fetch 封装 / Credit 估算 / 格式化
- * server 与 tui 两个入口共用，保持无副作用、无 solid 依赖。
+ * BlueRegionUsage × opencode plugin shared layer
+ * Config resolution (shared options / environment variables / user-level file) / gateway fetch wrapper / Credit estimation / formatting
+ * Shared by the two entries, server and tui; kept free of side effects and of any solid dependency.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
@@ -28,7 +28,7 @@ export class BruError extends Error {
 
 const TIMEOUT_MS = 10_000
 
-/** 蓝区火山网关（唯一部署了 usage ops API 的网关，内置为默认 baseUrl；options/env 可覆盖用于 mock 联调） */
+/** BlueRegion Volcano gateway (the only gateway where the usage ops API is deployed; built in as the default baseUrl; options/env can override it for mock integration) */
 export const DEFAULT_GATEWAY_BASE_URL = "https://st8tp3ajl0df3n8b8l8qu.apigateway-cn-beijing.volceapi.com"
 
 function pick(...vals: unknown[]): unknown {
@@ -44,11 +44,11 @@ function toLimit(v: unknown): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null
 }
 
-// ---- 用户级配置文件（多用户个性化：每人一份 ~/.config/bru-usage/config.json）----
+// ---- User-level config file (per-user personalization: one ~/.config/bru-usage/config.json per person) ----
 
 /**
- * 用户配置文件路径：$XDG_CONFIG_HOME/bru-usage/config.json（回退 ~/.config/...）。
- * 共享一台机器 / 一份共享配置时，每人只需写入自己的这份文件即可个性化 apiKey 与限额。
+ * User config file path: $XDG_CONFIG_HOME/bru-usage/config.json (falling back to ~/.config/...).
+ * When sharing a machine / a shared config, each person only needs to write their own copy of this file to personalize apiKey and limits.
  */
 export function bruUserConfigPath(): string {
   const env = (typeof process !== "undefined" && process.env) || {}
@@ -56,7 +56,7 @@ export function bruUserConfigPath(): string {
   return base ? base + "/bru-usage/config.json" : ""
 }
 
-/** 读取用户配置（不存在 / 损坏时返回空对象，不抛错） */
+/** Read the user config (returns an empty object if missing / corrupt, never throws) */
 export function readUserBruConfig(): Record<string, unknown> {
   try {
     const p = bruUserConfigPath()
@@ -68,10 +68,10 @@ export function readUserBruConfig(): Record<string, unknown> {
   }
 }
 
-/** 合并写入用户配置（undefined 字段忽略；文件权限 0600），返回写入路径 */
+/** Merge-write the user config (undefined fields are ignored; file mode 0600), returning the written path */
 export function writeUserBruConfig(patch: Record<string, unknown>): string {
   const p = bruUserConfigPath()
-  if (!p) throw new BruError("no_home", "无法定位用户配置目录（HOME / XDG_CONFIG_HOME 未设置）")
+  if (!p) throw new BruError("no_home", "Cannot locate the user config directory (HOME / XDG_CONFIG_HOME is not set)")
   const next: Record<string, unknown> = { ...readUserBruConfig(), ...patch }
   for (const k of Object.keys(next)) {
     if (next[k] === undefined) delete next[k]
@@ -81,16 +81,16 @@ export function writeUserBruConfig(patch: Record<string, unknown>): string {
   return p
 }
 
-// ---- 从 opencode 配置识别身份（多人共用系统账户时：每人项目里的 provider key 即个人身份）----
+// ---- Identify identity from the opencode config (when several people share a system account: the provider key in each person's project is their personal identity) ----
 
-/** 宽松解析 opencode.json / .jsonc（JSON 失败时剔除注释与字符串外的 // /*） */
+/** Lenient parsing of opencode.json / .jsonc (when JSON fails, strip comments outside of strings: // and /*) */
 function parseConfigFile(p: string): any | null {
   try {
     const txt = readFileSync(p, "utf8")
     try {
       return JSON.parse(txt)
     } catch {
-      /* jsonc：手工剔除注释（跳过字符串字面量） */
+      /* jsonc: strip comments by hand (skipping string literals) */
       let out = ""
       let inStr = false
       let esc = false
@@ -137,8 +137,8 @@ function urlHost(u: string): string {
 }
 
 /**
- * 在项目（向上最多 8 级）与全局的 opencode 配置中，找 options.baseURL 与网关同源的 provider，
- * 返回其 apiKey —— 即 opencode 调模型实际使用的身份，用量归属天然一致。
+ * In the project's (up to 8 levels upward) and the global opencode config, find a provider whose options.baseURL has the same origin as the gateway,
+ * and return its apiKey — the identity opencode actually uses when calling models, so usage attribution is naturally consistent.
  */
 export function providerIdentityFor(gatewayBase: string): { apiKey: string; provider: string } | null {
   const gw = gatewayBase.replace(/\/+$/, "")
@@ -179,12 +179,12 @@ export function providerIdentityFor(gatewayBase: string): { apiKey: string; prov
 }
 
 /**
- * 解析插件配置。优先级：
- *   apiKey：用户配置文件 > 环境变量 > 项目/全局 opencode.json 的网关同源 provider key > plugin options
- *   限额：用户配置文件 > 环境变量 > plugin options
- *   baseUrl：plugin options > 环境变量 > 内置火山网关默认值（ops API 仅部署于该网关）
- * options 同时接受 baseUrl / gatewayBaseUrl 两种键名。
- * 未配置 Key 时 ok=false（调用方据此显示指引或直接跳过）。
+ * Resolve the plugin config. Priority:
+ *   apiKey: user config file > environment variable > the gateway-same-origin provider key in the project/global opencode.json > plugin options
+ *   limits: user config file > environment variable > plugin options
+ *   baseUrl: plugin options > environment variable > built-in Volcano gateway default (the ops API is only deployed on that gateway)
+ * options accepts both baseUrl / gatewayBaseUrl as key names.
+ * When no Key is configured, ok=false (the caller uses it to show guidance or to skip outright).
  */
 export function resolveConfig(options?: Record<string, unknown>): { ok: boolean; config: BruConfig; missing: string[] } {
   const env = (typeof process !== "undefined" && process.env) || {}
@@ -208,17 +208,17 @@ export function resolveConfig(options?: Record<string, unknown>): { ok: boolean;
   return { ok: missing.length === 0, config, missing }
 }
 
-/** 归一化错误信息（对齐 panel/js/api.js 语义） */
+/** Normalize error messages (aligned with the semantics of panel/js/api.js) */
 function normalizeError(err: unknown, status: number | null): BruError {
   if (err instanceof Error && err.name === "AbortError") {
-    return new BruError("timeout", "请求超时（10 秒未响应）")
+    return new BruError("timeout", "Request timed out (no response within 10 seconds)")
   }
-  if (status === 401) return new BruError("unauthorized", "API Key 无效或已过期（401）")
-  if (typeof status === "number") return new BruError("http", `网关返回错误（HTTP ${status}）`, status)
-  return new BruError("network", "网络失败：地址不可达")
+  if (status === 401) return new BruError("unauthorized", "API Key is invalid or expired (401)")
+  if (typeof status === "number") return new BruError("http", `Gateway returned an error (HTTP ${status})`, status)
+  return new BruError("network", "Network failure: the address is unreachable")
 }
 
-/** GET 网关接口：Bearer 鉴权 + 10s 超时 + 错误归一化 */
+/** GET a gateway endpoint: Bearer auth + 10s timeout + error normalization */
 export async function apiGet(cfg: BruConfig, path: string, params?: Record<string, string | number>): Promise<any> {
   let url: URL
   try {
@@ -229,7 +229,7 @@ export async function apiGet(cfg: BruConfig, path: string, params?: Record<strin
       }
     }
   } catch (e: any) {
-    throw new BruError("bad_url", "网关地址非法：" + (e?.message || e))
+    throw new BruError("bad_url", "Invalid gateway address: " + (e?.message || e))
   }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
@@ -250,7 +250,7 @@ export async function apiGet(cfg: BruConfig, path: string, params?: Record<strin
   try {
     body = text ? JSON.parse(text) : null
   } catch {
-    /* 非 JSON */
+    /* not JSON */
   }
   if (!resp.ok) {
     const err = normalizeError(null, resp.status)
@@ -258,12 +258,12 @@ export async function apiGet(cfg: BruConfig, path: string, params?: Record<strin
     throw err
   }
   if (body === null || typeof body !== "object") {
-    throw new BruError("bad_response", "响应不是合法 JSON", resp.status)
+    throw new BruError("bad_response", "The response is not valid JSON", resp.status)
   }
   return body
 }
 
-// ---- 数据形状（来自 functions/ops/vefaas_ops.py） ----
+// ---- Data shapes (from functions/ops/vefaas_ops.py) ----
 
 export interface SummaryData {
   req_tokens: number
@@ -282,10 +282,10 @@ export interface ByModelRow {
   total_tokens: number
   request_count: number
   share: number | null
-  /** 服务端按新口径算好的窗口 Credit（分类 token × 目录价 × 厂商折扣）；旧后端无此字段 */
+  /** Window Credit computed server-side under the new basis (categorized token × catalog price × vendor discount); absent on old backends */
   credit?: number | null
   credit_breakdown?: { input: number; cached: number; output: number } | null
-  /** daily[].credit = 该日 Credit（null=该日无生效价目/折扣；字段缺省=旧后端）；本插件仍按行级 credit 计量 */
+  /** daily[].credit = that day's Credit (null = no effective price/discount that day; field absent = old backend); this plugin still meters by the row-level credit */
   daily?: Array<{ date: string; req_tokens: number; rsp_tokens: number; total_tokens: number; credit?: number | null }>
 }
 
@@ -300,7 +300,7 @@ export interface ModelCatalogEntry {
   creditHistory: CreditHistoryEntry[]
 }
 
-/** 某天生效的系数：历史中最后一条 from <= 当天；无历史回退当前系数（对齐 panel creditOn） */
+/** Coefficient in effect on a day: the last history entry with from <= that day; with no history fall back to the current coefficient (aligned with panel creditOn) */
 export function creditOn(entry: ModelCatalogEntry, dateStr: string | null): number | null {
   const hist = entry.creditHistory
   if (hist && hist.length && dateStr) {
@@ -314,7 +314,7 @@ export function creditOn(entry: ModelCatalogEntry, dateStr: string | null): numb
   return entry.credit
 }
 
-/** 单模型 Credit 估算：有 daily 按日分段，否则总量 × 当前系数（对齐 panel modelCreditUsage） */
+/** Per-model Credit estimate: segmented by day when daily exists, otherwise total × current coefficient (aligned with panel modelCreditUsage) */
 export function modelCreditUsage(row: ByModelRow, catalog: Map<string, ModelCatalogEntry>): number | null {
   let sum = 0
   let has = false
@@ -346,12 +346,12 @@ export interface KpiSnapshot {
   fetchedAt: number
 }
 
-/** 三个统计窗口（today/week/month 通用顺序） */
+/** The three statistics windows (common order of today/week/month) */
 export const USAGE_WINDOWS: UsageWindow[] = ["today", "week", "month"]
 
 /**
- * 多窗口 Credit 概览：一次模型目录 + 三窗口 by-model 并发，
- * 供侧栏三行限额进度与 idle 限额告警使用。
+ * Multi-window Credit overview: one model catalog + three windows of by-model fetched concurrently,
+ * used for the sidebar's three-row limit progress and the idle limit warning.
  */
 export async function fetchCreditWindows(cfg: BruConfig): Promise<Record<UsageWindow, number | null>> {
   const [catalog, ...byModels] = await Promise.all([
@@ -372,7 +372,7 @@ const LIMIT_KEYS: Record<UsageWindow, "dailyCreditLimit" | "weeklyCreditLimit" |
   month: "monthlyCreditLimit",
 }
 
-/** /v1/models 目录：拉取并归一化 credit 系数（旧后端无 credit_history 时为空数组） */
+/** /v1/models catalog: fetch and normalize the credit coefficients (an empty array when an old backend has no credit_history) */
 export async function fetchModelCatalog(cfg: BruConfig): Promise<Map<string, ModelCatalogEntry>> {
   const out = new Map<string, ModelCatalogEntry>()
   const data = await apiGet(cfg, "/v1/models")
@@ -396,7 +396,7 @@ export async function fetchModelCatalog(cfg: BruConfig): Promise<Map<string, Mod
   return out
 }
 
-/** 由 summary / by-model / 目录组装 KPI 快照（fetchKpis 与 fetchKpiBundle 共用） */
+/** Assemble the KPI snapshot from summary / by-model / catalog (shared by fetchKpis and fetchKpiBundle) */
 function buildSnapshot(
   window: UsageWindow,
   summaryResp: any,
@@ -452,8 +452,8 @@ function buildSnapshot(
 }
 
 /**
- * 一次拉齐 KPI 所需数据：summary + by-model + models 并发。
- * models 失败时降级（credit 为 null），summary 失败则整体抛错。
+ * Fetch everything the KPIs need in one go: summary + by-model + models concurrently.
+ * When models fails, degrade (credit is null); when summary fails, throw as a whole.
  */
 export async function fetchKpis(cfg: BruConfig, window: UsageWindow): Promise<KpiSnapshot> {
   const [summaryResp, byModelResp, catalog] = await Promise.all([
@@ -465,9 +465,9 @@ export async function fetchKpis(cfg: BruConfig, window: UsageWindow): Promise<Kp
   return buildSnapshot(window, summaryResp, rows, catalog, cfg)
 }
 
-/** 三窗口 Credit 汇总（给定各窗口 by-model 行与目录） */
+/** Three-window Credit summary (given each window's by-model rows and the catalog) */
 function creditFromRows(rows: ByModelRow[], catalog: Map<string, ModelCatalogEntry> | null): number | null {
-  // 新后端：行级 credit 直读（服务端分类计量口径，与面板 sumCredit 一致）
+  // new backend: row-level credit read directly (server-side categorized metering, consistent with the panel's sumCredit)
   let direct = 0
   let hasDirect = false
   for (const r of rows) {
@@ -477,7 +477,7 @@ function creditFromRows(rows: ByModelRow[], catalog: Map<string, ModelCatalogEnt
     }
   }
   if (hasDirect) return direct
-  // 旧后端回退：目录系数 × daily 分段 / 总量（旧口径，逐日 total_tokens × 当日系数 ÷ 1e6）
+  // old backend fallback: catalog coefficient × daily segments / total (old basis, daily total_tokens × that day's coefficient / 1e6)
   if (!catalog) return null
   let sum = 0
   let has = false
@@ -492,8 +492,8 @@ function creditFromRows(rows: ByModelRow[], catalog: Map<string, ModelCatalogEnt
 }
 
 /**
- * 侧栏一次刷新所需全部数据：模型目录只拉一次（5 个请求，替代 fetchKpis+fetchCreditWindows 的 7 个）。
- * summary 失败整体抛错；by-model 单窗口失败降级为 null。
+ * All data the sidebar needs for one refresh: the model catalog is fetched only once (5 requests, replacing the 7 of fetchKpis+fetchCreditWindows).
+ * When summary fails, throw as a whole; when a single window's by-model fails, degrade to null.
  */
 export async function fetchKpiBundle(
   cfg: BruConfig,
@@ -516,9 +516,9 @@ export async function fetchKpiBundle(
   }
 }
 
-// ---- 格式化（对齐 panel/js/format.js 的 wan 风格） ----
+// ---- Formatting (aligned with the wan style of panel/js/format.js) ----
 
-/** 大数字缩写（国际单位）：<1k 千分位；>=1k x.xK；>=1M x.xM；>=1B x.xxB（整 .0 省略） */
+/** Large-number abbreviation (international units): <1k thousands separators; >=1k x.xK; >=1M x.xM; >=1B x.xxB (a whole .0 is omitted) */
 export function abbrev(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(Number(n))) return "--"
   const v = Math.abs(Number(n))
@@ -529,7 +529,7 @@ export function abbrev(n: number | null | undefined): string {
   return neg + Number(n).toLocaleString("en-US")
 }
 
-/** Credit 用量：2 位小数千分位；0 < v < 0.01 显示 <0.01 */
+/** Credit usage: 2 decimals with thousands separators; 0 < v < 0.01 shows <0.01 */
 export function creditText(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return "--"
   const n = Number(v)
@@ -537,20 +537,20 @@ export function creditText(v: number | null | undefined): string {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-/** 命中率：0-1 比例 → 1 位小数百分比 */
+/** Hit rate: 0-1 ratio → percentage with 1 decimal */
 export function hitRate(ratio: number | null | undefined): string {
   if (ratio === null || ratio === undefined || !Number.isFinite(Number(ratio))) return "--"
   return (Number(ratio) * 100).toFixed(1) + "%"
 }
 
-/** 文本进度条：█░，pct 为 0-100 */
+/** Text progress bar: █░, pct is 0-100 */
 export function bar(pct: number, width = 10): string {
   const p = Math.max(0, Math.min(100, pct))
   const filled = Math.round((p / 100) * width)
   return "█".repeat(filled) + "░".repeat(width - filled)
 }
 
-/** API Key 脱敏 */
+/** API Key masking */
 export function maskKey(key: string): string {
   if (!key) return ""
   if (key.length <= 6) return key.charAt(0) + "••••"

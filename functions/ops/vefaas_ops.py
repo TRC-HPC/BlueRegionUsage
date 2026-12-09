@@ -1,26 +1,26 @@
 """
-VeFaaS Web 应用函数: BlueRegion Usage 个人用量查询 API (/v1/usage/*)
+VeFaaS web application function: BlueRegion Usage personal usage query API (/v1/usage/*)
 
-链路与鉴权 (2026-09-05 经 /v1/echo 实测确认):
-  用户请求 → APIG(key-auth 校验, 注入 X-Forward-Consumer 身份头) → 本函数 → VMP
-  - 无 Key / 错 Key: 网关直接 401, 请求不到达函数;
-  - X-Forward-Consumer 由网关注入, 客户端伪造的同名头会被覆盖为真实身份, 可信任;
-  - Authorization 透传到函数, 但网关上 Key 是 UUID 形式, 不等于 consumer 名, 不能用作身份;
-    (仅本地开发可用 "Authorization: Bearer api-key-xxxxxx" 直连函数模拟身份)
-  - 函数到 VMP 走平台服务间授权 (平台自动注入 X-Faas-* 临时凭证), 无需配置固定 AK/SK。
-  函数只读取 X-Forward-Consumer 作为 PromQL 的 consumer 过滤值, 用户天然只能查到自己的数据。
+Request path and authentication (confirmed by measurement via /v1/echo on 2026-09-05):
+  user request → APIG (key-auth validation, injects the X-Forward-Consumer identity header) → this function → VMP
+  - No Key / wrong Key: the gateway returns 401 directly and the request never reaches the function;
+  - X-Forward-Consumer is injected by the gateway; a header of the same name forged by the client is overwritten with the real identity, so it can be trusted;
+  - Authorization is passed through to the function, but on the gateway the Key is in UUID form, which does not equal the consumer name, so it cannot be used as the identity;
+    (only for local development can "Authorization: Bearer api-key-xxxxxx" be used to connect to the function directly and simulate an identity)
+  - The function reaches VMP through platform inter-service authorization (the platform automatically injects temporary X-Faas-* credentials), so no fixed AK/SK needs to be configured.
+  The function reads only X-Forward-Consumer as the consumer filter value of PromQL, so users can naturally only query their own data.
 
-VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每分钟聚合写入):
-  - 6 个 Gauge: req_tokens / rsp_tokens / req_cached_tokens / request_count / ttft_avg_ms / tpot_avg_ms,
-    每点是该分钟窗口的聚合增量, 带 consumer / provider / model 三个 label;
-  - 总量查询必须用 sum_over_time(), 不能用 increase()/rate();
-  - 天级聚合必须用 instant query (/api/v1/query) + sum_over_time(metric[1d]) + time 参数,
-    不要用 query_range + step=1d (VMP 大 step 降采样会丢数据);
-  - provider label 直接是中文名 (火山/智谱/百炼/稀宇/腾讯/百度), 无需函数侧映射;
-  - ttft_avg_ms 是每分钟均值, 窗口聚合为按分钟等权平均 (avg_over_time),
-    按请求加权需 VMP recording rule (二期); tpot_avg_ms 当前全 0 (WASM 未记录)。
+VMP metric semantics (metrics are aggregated every minute from gateway access logs by a scheduled SQL in the log service TLS and written in):
+  - 6 Gauges: req_tokens / rsp_tokens / req_cached_tokens / request_count / ttft_avg_ms / tpot_avg_ms,
+    each point is the aggregated increment of that minute window, carrying three labels: consumer / provider / model;
+  - Totals must be queried with sum_over_time(), not increase()/rate();
+  - Day-level aggregation must use an instant query (/api/v1/query) + sum_over_time(metric[1d]) + the time parameter,
+    do not use query_range + step=1d (VMP's downsampling with a large step loses data);
+  - The provider label is directly the Chinese name (火山 Volcano Engine / 智谱 Zhipu / 百炼 Bailian / 稀宇 MiniMax / 腾讯 Tencent / 百度 Baidu), no function-side mapping needed;
+  - ttft_avg_ms is a per-minute mean, and window aggregation is an equal-weight average over minutes (avg_over_time);
+    request-weighted aggregation needs a VMP recording rule (phase 2); tpot_avg_ms is currently all 0 (not recorded by WASM).
 
-响应形状与面板 (panel/) 契约对齐:
+Response shapes are aligned with the panel (panel/) contract:
   summary     {object:"usage_summary", date, timezone, consumer,
                data:{req_tokens,rsp_tokens,total_tokens,cached_tokens,cache_hit_rate,request_count},
                compare:{window:"yesterday"|"prev_week"|"prev_month", req_tokens,rsp_tokens,cached_tokens,request_count},
@@ -29,63 +29,63 @@ VMP 指标口径 (指标由网关访问日志经日志服务 TLS 定时 SQL 每�
                data:[{date,req_tokens,rsp_tokens,cached_tokens,cache_hit_rate,request_count,complete}]}
   daily-credit {object:"list", timezone, retention_days,
                data:[{date, credit}]}
-               (近 N 个本地日逐日 Credit, 日期范围与 daily 完全一致; 按 model+provider
-                当日生效目录价×厂商折扣计量; 空日为 0.0 (与 token 0 对齐),
-                有流量但无可计价分组为 null; 面板每日趋势图 Credit 折线用,
-                旧后端无此端点时面板回退本月 by-model)
+               (per-day Credit for the last N local days, with exactly the same date range as daily; metered by model+provider
+                at the catalog price in effect that day x vendor discount; an empty day is 0.0 (aligned with token 0),
+                null when there is traffic but no priceable group; used by the panel's daily trend chart Credit line,
+                when an old backend lacks this endpoint the panel falls back to this month's by-model)
   hourly      {object:"list", hours, timezone,
                data:[{ts,req_tokens,rsp_tokens,cached_tokens,request_count,complete}]}
-               (整点桶, 默认今日 00:00(UTC+8)->当前小时逐桶补零; hours=N 为近 N 小时滚动)
+               (whole-hour buckets, by default today 00:00 (UTC+8) -> the current hour, zero-filled bucket by bucket; hours=N is a rolling window of the last N hours)
   hourly-credit {object:"list", hours, timezone,
                data:[{ts, credit}]}
-               (与 hourly 同 ts 序列的逐时 Credit; 按 model+provider 该小时所在本地日
-                生效目录价×厂商折扣计量; 空桶 0.0, 有流量但无可计价分组为 null)
+               (hourly Credit with the same ts series as hourly; metered by model+provider at the catalog price in effect on the local day of that hour
+                x vendor discount; an empty bucket is 0.0, null when there is traffic but no priceable group)
   by-model    {object:"list", window, data:[{model,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share,credit,
                daily:[{date,req_tokens,rsp_tokens,cached_tokens,total_tokens,credit}]}]}
-               (credit = 服务端按日分段算好的窗口 Credit 用量 (目录价×厂商折扣×分类token),
-               无目录价/无折扣/厂商归属未知为 null;
-               daily 逐日明细保留旧面板兼容: 旧面板据此×目录系数自算;
-               daily[].credit = 该日 Credit 分项, 面板趋势图叠加每日 Credit 折线用;
-               该日无生效价目/折扣时为 null, 模型整体无价目时字段缺省 (旧后端形状, 供面板系数回退))
+               (credit = the window Credit usage computed server-side in per-day segments (catalog price x vendor discount x categorized tokens),
+               null when there is no catalog price / no discount / unknown vendor attribution;
+               the per-day daily details are kept for old-panel compatibility: the old panel computes by itself from them x catalog coefficients;
+               daily[].credit = that day's Credit breakdown, used by the panel trend chart to overlay the daily Credit line;
+               null when that day has no effective price/discount, and the field is absent when the model has no price at all (old backend shape, for the panel's coefficient fallback))
   by-provider {object:"list", window, data:[{provider,req_tokens,rsp_tokens,cached_tokens,total_tokens,request_count,share}]}
   performance {object:"list", hours, data:[{model,ttft_avg_ms,samples_min}]}
-  token 口径: req_tokens 为输入总量 (OpenAI 规范, 含缓存命中), 面板拆分为
-              输入(缓存未命中) = req_tokens - cached_tokens, 输入(缓存命中) = cached_tokens,
-              输出 = rsp_tokens, 三者分别计量;
-  mock 模式下各响应额外带 "mock": true, 便于确认连的是哪个环境。
+  token semantics: req_tokens is the total input (OpenAI convention, including cache hits), and the panel splits it into
+              input (cache miss) = req_tokens - cached_tokens, input (cache hit) = cached_tokens,
+              output = rsp_tokens, the three metered separately;
+  In mock mode every response additionally carries "mock": true, to confirm which environment is connected.
 
-环境变量:
-  VEFAAS_PORT           监听端口 (默认 8000)
-  OPS_CONSUMER_HEADER   网关注入消费者 ID 的头名 (默认 X-Forward-Consumer, 回退 Authorization)
-  VMP_QUERY_URL         VMP 查询地址, 形如 https://<query-host>/workspaces/<id> (非 mock 必填;
-                        内部地址严禁提交入库, 只配在函数侧环境变量)
-  VMP_BASIC_AUTH_USER   VMP Basic Auth 用户名 (可选, 仅本地开发回退用;
-                        生产无需配置: 函数绑定 IAM 角色 (需 VMPQueryAccess 权限)
-                        后平台自动注入 X-Faas-Access-Key-Id / -Secret-Access-Key /
-                        -Session-Token 临时凭证, 函数以 V4 签名 (service=vmp) 访问 VMP)
-  VMP_BASIC_AUTH_PASS   VMP Basic Auth 密码 (可选, 同上)
-  VEFAAS_OPS_CACHE_TTL  查询结果缓存秒数 (默认 60, 0 关闭)
-  OPS_CORS_ORIGIN       CORS 允许来源 (默认 *)
-  VEFAAS_OPS_MOCK       设为 1 启用内置模拟数据, 便于无 VMP 环境本地开发
-                        (mock 模式额外提供 GET /v1/models 模拟 models 函数, 含 credit_history)
-  PRICING_FILE          [已废弃, 见 DISCOUNT_FILE]
-  DISCOUNT_FILE         厂商×模型折扣表路径 (默认与本草稿同目录的 discount.json; 该文件含
-                        商务折扣, 严禁提交入库, 由部署包注入, 模板见 discount.example.json)。
-                        缺失时所有模型 credit 为 null (面板显示 --, 不报错)
-                        结构: {"<provider>": {"<目录模型>": [{"from": "YYYY-MM-DD",
-                        "factor": 系数}, ...]}} 按生效日升序, 区间语义 [from, 下一条 from);
-                        provider 为 VMP provider label 中文名 (火山/智谱/...), 目录模型为
-                        去厂商前缀的模型名 (与 CATALOG_PRICES 键一致)
+Environment variables:
+  VEFAAS_PORT           listening port (default 8000)
+  OPS_CONSUMER_HEADER   header name in which the gateway injects the consumer ID (default X-Forward-Consumer, falling back to Authorization)
+  VMP_QUERY_URL         VMP query address, of the form https://<query-host>/workspaces/<id> (required unless mock;
+                        internal addresses must never be committed, configure them only in the function-side environment variables)
+  VMP_BASIC_AUTH_USER   VMP Basic Auth user name (optional, only a fallback for local development;
+                        no configuration needed in production: once the function is bound to an IAM role (the VMPQueryAccess permission is required)
+                        the platform automatically injects the temporary credentials X-Faas-Access-Key-Id / -Secret-Access-Key /
+                        -Session-Token, and the function accesses VMP with a V4 signature (service=vmp))
+  VMP_BASIC_AUTH_PASS   VMP Basic Auth password (optional, same as above)
+  VEFAAS_OPS_CACHE_TTL  query result cache in seconds (default 60, 0 disables)
+  OPS_CORS_ORIGIN       allowed CORS origin (default *)
+  VEFAAS_OPS_MOCK       set to 1 to enable the built-in mock data, for local development without a VMP environment
+                        (mock mode additionally provides GET /v1/models, simulating the models function, including credit_history)
+  PRICING_FILE          [deprecated, see DISCOUNT_FILE]
+  DISCOUNT_FILE         path of the vendor x model discount table (default discount.json in the same directory as this draft; the file contains
+                        commercial discounts, must never be committed, is injected by the deployment package, see discount.example.json for the template).
+                        When missing, credit is null for all models (the panel shows --, no error)
+                        structure: {"<provider>": {"<catalog model>": [{"from": "YYYY-MM-DD",
+                        "factor": coefficient}, ...]}} in ascending order of effective date, interval semantics [from, next from);
+                        provider is the Chinese name of the VMP provider label (火山/智谱/...), and the catalog model is
+                        the model name without the vendor prefix (same as the CATALOG_PRICES key)
 
-接口:
-  GET /v1/usage/summary?window=today|week|month      (period 参数同义, 默认 today; 均为 UTC+8 日历对齐)
-  GET /v1/usage/daily?days=1..31                     (默认 7)
-  GET /v1/usage/daily-credit?days=1..31              (默认 7; 日期范围与 daily 一致)
-  GET /v1/usage/hourly[?hours=1..72]                 (默认今日 00:00 -> 当前小时整点桶)
-  GET /v1/usage/hourly-credit[?hours=1..72]          (与 hourly 同 ts 序列的逐时 Credit)
-  GET /v1/usage/by-model?window=today|week|month     (默认 today; data 每行含 daily 逐日明细)
-  GET /v1/usage/by-provider?window=today|week|month  (默认 today)
-  GET /v1/usage/performance?hours=1..744&group_by=model|provider (默认 24/model)
+Endpoints:
+  GET /v1/usage/summary?window=today|week|month      (the period parameter is a synonym, default today; all calendar-aligned in UTC+8)
+  GET /v1/usage/daily?days=1..31                     (default 7)
+  GET /v1/usage/daily-credit?days=1..31              (default 7; the date range is the same as daily)
+  GET /v1/usage/hourly[?hours=1..72]                 (default today 00:00 -> whole-hour buckets of the current hour)
+  GET /v1/usage/hourly-credit[?hours=1..72]          (hourly Credit with the same ts series as hourly)
+  GET /v1/usage/by-model?window=today|week|month     (default today; each data row contains the per-day daily details)
+  GET /v1/usage/by-provider?window=today|week|month  (default today)
+  GET /v1/usage/performance?hours=1..744&group_by=model|provider (default 24/model)
 """
 
 import hashlib
@@ -104,23 +104,23 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-TZ = timezone(timedelta(hours=8))  # 所有"日"均按 UTC+8 切分
+TZ = timezone(timedelta(hours=8))  # every "day" is split on UTC+8
 TZ_NAME = "Asia/Shanghai"
 
-CONSUMER_PATTERN = re.compile(r"^api-key-[A-Za-z0-9]{6,32}$")  # 实测含大写 (如 zWX 段)
-# 网关注入身份头候选。注意: 只放"由网关注入且客户端伪造会被覆盖"的头,
-# 普通自定义头(如 X-Consumer-Id)在火山 APIG 上会被原样透传, 不可信, 勿加入。
-# 火山 APIG 实测 (2026-09-05): X-Forward-Consumer 由 key-auth 插件注入, 伪造值会被覆盖。
+CONSUMER_PATTERN = re.compile(r"^api-key-[A-Za-z0-9]{6,32}$")  # measured to include uppercase (e.g. the zWX segment)
+# Candidate identity headers injected by the gateway. Note: only put in headers that are "injected by the gateway and overwritten when forged by the client";
+# ordinary custom headers (such as X-Consumer-Id) are passed through verbatim on Volcano APIG, are not trustworthy, and must not be added.
+# Measured on Volcano APIG (2026-09-05): X-Forward-Consumer is injected by the key-auth plugin and a forged value is overwritten.
 CONSUMER_HEADER_CANDIDATES = [
     "X-Forward-Consumer",
 ]
 
 VMP_TIMEOUT_SEC = 6
-STALE_TOLERANCE_SEC = 300  # VMP 故障时容忍返回最长 5 分钟前的缓存
-RETENTION_DAYS = 31  # daily 端点最多返回天数 (月视图最多 31 天; VMP 实际保留不足时早期天为 0)
+STALE_TOLERANCE_SEC = 300  # when VMP is down, tolerate returning a cache up to 5 minutes old
+RETENTION_DAYS = 31  # the maximum number of days the daily endpoint returns (the month view needs at most 31 days; if VMP actually retains less, the earlier days are 0)
 WINDOW_CHOICES = ("today", "week", "month")
-MAX_PERFORMANCE_HOURS = 744  # 月视图 TTFT 窗口最长 31*24
-DAILY_QUERY_WORKERS = 8  # daily 端点按 (天 × 指标) 并发查 VMP
+MAX_PERFORMANCE_HOURS = 744  # the longest TTFT window of the month view, 31*24
+DAILY_QUERY_WORKERS = 8  # the daily endpoint queries VMP concurrently per (day x metric)
 
 VMP_QUERY_URL = os.environ.get("VMP_QUERY_URL", "").rstrip("/")
 BASIC_USER = os.environ.get("VMP_BASIC_AUTH_USER", "")
@@ -129,7 +129,7 @@ CACHE_TTL = int(os.environ.get("VEFAAS_OPS_CACHE_TTL", "60"))
 CORS_ORIGIN = os.environ.get("OPS_CORS_ORIGIN", "*")
 MOCK_MODE = os.environ.get("VEFAAS_OPS_MOCK", "") == "1"
 
-# 响应字段名 -> VMP Gauge 指标名 (白名单; 口径见模块 docstring)
+# Response field name -> VMP Gauge metric name (whitelist; semantics see the module docstring)
 METRICS = [
     ("req_tokens", "req_tokens"),
     ("rsp_tokens", "rsp_tokens"),
@@ -148,7 +148,7 @@ class ApiError(Exception):
         self.err_type = err_type
 
 
-# ---------------------------------------------------------------- 工具函数
+# ---------------------------------------------------------------- Utility functions
 
 
 def now_ts():
@@ -156,12 +156,12 @@ def now_ts():
 
 
 def esc(value):
-    """PromQL label 值转义 (consumer 已过正则白名单, 此为双保险)"""
+    """PromQL label value escaping (consumer has already passed the regex whitelist; this is a double safeguard)"""
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
 def today_start_ts(ts=None):
-    """UTC+8 当日零点 (epoch 秒)"""
+    """UTC+8 midnight of today (epoch seconds)"""
     d = datetime.fromtimestamp(ts or now_ts(), tz=TZ)
     return int(datetime(d.year, d.month, d.day, tzinfo=TZ).timestamp())
 
@@ -171,7 +171,7 @@ def fmt_date(ts):
 
 
 def _span_since(start_ts):
-    """start_ts -> 当前时刻的动态 PromQL duration, 格式如 2d17h30m; 下限 1m"""
+    """start_ts -> dynamic PromQL duration up to the current moment, in a format like 2d17h30m; lower bound 1m"""
     minutes = max((now_ts() - start_ts) // 60, 1)
     d, rem = divmod(minutes, 1440)
     h, m = divmod(rem, 60)
@@ -186,35 +186,35 @@ def _span_since(start_ts):
 
 
 def today_span():
-    """当日动态窗口: 当日 0 点 -> 当前时刻, 格式如 9h30m; 0 点刚过时下限 1m"""
+    """Dynamic window of the current day: 0:00 of the day -> the current moment, in a format like 9h30m; lower bound 1m right after midnight"""
     return _span_since(today_start_ts())
 
 
 def week_start_ts(ts=None):
-    """UTC+8 本周一零点 (epoch 秒)"""
+    """UTC+8 midnight of this week's Monday (epoch seconds)"""
     d0 = today_start_ts(ts)
     return d0 - datetime.fromtimestamp(d0, tz=TZ).weekday() * 86400
 
 
 def month_start_ts(ts=None):
-    """UTC+8 本月 1 日零点 (epoch 秒)"""
+    """UTC+8 midnight of the 1st of this month (epoch seconds)"""
     d = datetime.fromtimestamp(ts or now_ts(), tz=TZ)
     return int(datetime(d.year, d.month, 1, tzinfo=TZ).timestamp())
 
 
 def window_span(window):
-    """窗口 -> PromQL duration。today/week/month 均为 UTC+8 日历对齐动态窗口"""
+    """Window -> PromQL duration. today/week/month are all UTC+8 calendar-aligned dynamic windows"""
     if window == "today":
         return today_span()
     if window == "week":
         return _span_since(week_start_ts())
     if window == "month":
         return _span_since(month_start_ts())
-    raise ApiError(400, "window 必须是: today, week, month", "invalid_window")
+    raise ApiError(400, "window must be one of: today, week, month", "invalid_window")
 
 
 def window_day_starts(window):
-    """窗口覆盖的本地日零点序列 (升序, 含当日): today=当日; week=周一至今; month=1日至今"""
+    """Series of local day midnights covered by the window (ascending, including today): today = the current day; week = Monday to today; month = the 1st to today"""
     today0 = today_start_ts()
     if window == "today":
         start0 = today0
@@ -223,7 +223,7 @@ def window_day_starts(window):
     elif window == "month":
         start0 = month_start_ts()
     else:
-        raise ApiError(400, "window 必须是: today, week, month", "invalid_window")
+        raise ApiError(400, "window must be one of: today, week, month", "invalid_window")
     days = []
     d = start0
     while d <= today0:
@@ -233,7 +233,7 @@ def window_day_starts(window):
 
 
 def get_window(params, default="today"):
-    """window / period 参数同义"""
+    """The window / period parameters are synonyms"""
     raw = params.get("window", params.get("period", [default]))
     value = (raw[0] or default).strip()
     return value or default
@@ -244,24 +244,24 @@ def parse_int(params, name, default, low, high):
     try:
         value = int(raw)
     except (ValueError, TypeError):
-        raise ApiError(400, f"{name} 必须是整数", f"invalid_{name}")
+        raise ApiError(400, f"{name} must be an integer", f"invalid_{name}")
     if not low <= value <= high:
-        raise ApiError(400, f"{name} 必须在 {low}..{high} 之间", f"invalid_{name}")
+        raise ApiError(400, f"{name} must be between {low} and {high}", f"invalid_{name}")
     return value
 
 
 def mask_consumer(consumer):
-    """日志脱敏: api-key-abcd1234 -> api-k...d1234"""
+    """Log masking: api-key-abcd1234 -> api-k...d1234"""
     if len(consumer) <= 10:
         return "***"
     return f"{consumer[:5]}...{consumer[-5:]}"
 
 
-# ---------------------------------------------------------------- 身份解析
+# ---------------------------------------------------------------- Identity resolution
 
 
 def normalize_consumer(raw):
-    """剥离 Bearer 前缀/空白/尾逗号并校验格式, 不合法返回 None"""
+    """Strip the Bearer prefix/whitespace/trailing comma and validate the format; returns None if invalid"""
     if not raw:
         return None
     candidate = raw.strip().split(",")[0].strip()
@@ -271,13 +271,13 @@ def normalize_consumer(raw):
 
 
 def resolve_consumer(handler):
-    """身份解析, fail-closed: 取不到合法身份返回 None (调用方回 401)"""
+    """Identity resolution, fail-closed: returns None when no valid identity can be obtained (the caller replies 401)"""
     forced = os.environ.get("OPS_CONSUMER_HEADER", "").strip()
     if forced:
         cid = normalize_consumer(handler.headers.get(forced))
         if cid:
             return cid
-        # 显式指定了头但取不到, 不再回退, 防止配置错误时静默降级
+        # a header was explicitly specified but could not be read: no more fallback, to prevent silent degradation on misconfiguration
         return None
 
     for header in CONSUMER_HEADER_CANDIDATES:
@@ -285,21 +285,21 @@ def resolve_consumer(handler):
         if cid:
             return cid
 
-    # 本地开发回退: 直连函数时用 Bearer api-key-xxx 模拟身份。
-    # 网关上该头是 UUID 形式的 Key, 过不了 CONSUMER_PATTERN, 不会误认。
+    # Local development fallback: when connecting directly to the function, simulate an identity with Bearer api-key-xxx.
+    # On the gateway this header is a UUID-form Key, which cannot pass CONSUMER_PATTERN and will not be mistaken.
     auth = handler.headers.get("Authorization", "")
     if auth:
         return normalize_consumer(auth)
     return None
 
 
-# ---------------------------------------------------------------- VMP 客户端
+# ---------------------------------------------------------------- VMP client
 
 
 def sts_credentials_from_headers(handler):
-    """平台按 IAM 角色注入的 STS 临时凭证 (Web 应用注入请求头, 见火山引擎文档:
-    函数服务通过调用 IAM 角色访问其它云服务)。返回 {'ak','sk','token'} 或 None。
-    凭证只用于 V4 签名访问 VMP, 禁止写入日志/响应。"""
+    """STS temporary credentials injected by the platform according to the IAM role (a web application receives them as request headers, see the Volcano Engine docs:
+    the function service accesses other cloud services by calling an IAM role). Returns {'ak','sk','token'} or None.
+    The credentials are only used for V4-signed access to VMP and must never be written to logs/responses."""
     ak = handler.headers.get("X-Faas-Access-Key-Id", "").strip()
     sk = handler.headers.get("X-Faas-Secret-Access-Key", "").strip()
     token = handler.headers.get("X-Faas-Session-Token", "").strip()
@@ -318,16 +318,16 @@ def _vmp_region():
 
 
 def _sign_v4_get(full_path, params, creds):
-    """火山引擎 V4 (HMAC-SHA256) 签名 GET 请求, 返回 (url, headers)。
-    VMP 查询端点的 AK/SK 鉴权方式 (service=vmp), 官方支持临时凭证:
-    sessionToken 放 X-Security-Token 头并参与签名。永久凭证走同一路径 (无 token)。"""
+    """Volcano Engine V4 (HMAC-SHA256) signed GET request, returning (url, headers).
+    The AK/SK authentication method of the VMP query endpoint (service=vmp), officially supporting temporary credentials:
+    the sessionToken goes into the X-Security-Token header and takes part in the signature. Permanent credentials take the same path (without a token)."""
     parts = urllib.parse.urlsplit(VMP_QUERY_URL)
     host = parts.netloc
     region = _vmp_region()
     now = time.gmtime()
     x_date = time.strftime("%Y%m%dT%H%M%SZ", now)
     scope = f"{x_date[:8]}/{region}/vmp/request"
-    # canonical query: RFC3986 编码 + ASCII 排序, 与实际发送字节完全一致
+    # canonical query: RFC3986 encoding + ASCII sorting, exactly identical to the bytes actually sent
     qs = "&".join(f"{_v4_quote(k)}={_v4_quote(v)}" for k, v in sorted(params.items()))
     headers = {"host": host, "x-date": x_date}
     if creds["token"]:
@@ -361,11 +361,11 @@ def _sign_v4_get(full_path, params, creds):
 
 
 def _vmp_get(path, params, auth=None):
-    """调用 VMP, 返回 data.result; 失败抛 ApiError。网络错误/5xx/429 重试一次
-    auth: sts_credentials_from_headers() 的凭证 → V4 签名 (生产路径);
-    缺省回退环境变量 BASIC 永久凭证 (本地开发用)"""
+    """Call VMP, returning data.result; raises ApiError on failure. Network errors/5xx/429 are retried once
+    auth: the credentials from sts_credentials_from_headers() → V4 signature (production path);
+    by default fall back to the permanent BASIC credentials of the environment variables (for local development)"""
     if not VMP_QUERY_URL:
-        raise ApiError(502, "VMP_QUERY_URL 未配置", "vmp_unavailable", "upstream_error")
+        raise ApiError(502, "VMP_QUERY_URL is not configured", "vmp_unavailable", "upstream_error")
     if auth:
         url, vmp_headers = _sign_v4_get(urllib.parse.urlsplit(VMP_QUERY_URL).path.rstrip("/") + path, params, auth)
     else:
@@ -388,7 +388,7 @@ def _vmp_get(path, params, auth=None):
                 continue
             raise ApiError(502, f"vmp http {e.code}", "vmp_unavailable", "upstream_error")
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
-            last_err = ApiError(502, f"vmp 请求失败: {e}", "vmp_unavailable", "upstream_error")
+            last_err = ApiError(502, f"vmp request failed: {e}", "vmp_unavailable", "upstream_error")
             time.sleep(0.3)
             continue
         if body.get("status") != "success":
@@ -400,7 +400,7 @@ def _vmp_get(path, params, auth=None):
 
 
 def vmp_instant(promql, ts=None, auth=None):
-    """instant query; ts 为空时由 VMP 取当前时刻"""
+    """instant query; when ts is empty VMP uses the current moment"""
     params = {"query": promql}
     if ts:
         params["time"] = str(ts)
@@ -408,8 +408,8 @@ def vmp_instant(promql, ts=None, auth=None):
 
 
 def vmp_query_range(promql, start, end, step, auth=None):
-    """range query。仅配合 sum_over_time 子查询使用: 每个 step 独立聚合完整子窗口,
-    不依赖原始采样点密度, 不存在大 step 降采样丢数据问题"""
+    """range query. Only to be used with sum_over_time subqueries: each step independently aggregates the complete subwindow,
+    without depending on the density of raw sample points, so there is no large-step downsampling data loss problem"""
     params = {"query": promql, "start": str(start), "end": str(end), "step": str(step)}
     return _vmp_get("/api/v1/query_range", params, auth)
 
@@ -426,19 +426,19 @@ def _vector_by(result, label):
     return out
 
 
-# ---------------------------------------------------------------- 计量价目 (Credit)
-# 折后价 = 目录价 (公开, 代码内置) × 厂商折扣 (商务敏感, 仅存 discount.json, 严禁入库)。
-# 本模块是唯一计算方: 逐日分类 token 折算为 Credit 随 by-model 下发,
-# 折扣/折后单价任何接口不得向外透出; 面板只接收算好的 credit 数值。
+# ---------------------------------------------------------------- Metering price list (Credit)
+# Discounted price = catalog price (public, built into the code) x vendor discount (commercially sensitive, stored only in discount.json, must never be committed).
+# This module is the sole calculator: per-day categorized tokens are converted to Credit and delivered with by-model,
+# discounts / discounted unit prices must not be exposed by any endpoint; the panel only receives the computed credit values.
 #
-# 目录价按模型维度 (与厂商无关, 不同厂商同目录模型同价); 模型 label 与目录键的
-# 对应: 精确命中目录键, 或去掉 '厂商/' 前缀后以目录键结尾 (如 volcengine/deepseek-v4.1-flash
-# -> deepseek-v4.1-flash)。厂商归属取自 VMP provider label (查 token 时天然可得)。
+# The catalog price is per model (independent of the vendor; the same catalog model from different vendors has the same price); a model label corresponds to a catalog key by
+# exactly hitting the catalog key, or after removing the 'vendor/' prefix ending with the catalog key (e.g. volcengine/deepseek-v4.1-flash
+# -> deepseek-v4.1-flash). Vendor attribution comes from the VMP provider label (naturally available when querying tokens).
 
 CATALOG_PRICES = {
-    # 模型目录价 (公开信息, 1 Credit = 1 元; 单位 Credit / 百万 tokens = 元/千token x 1000;
-    # 由 release/build_pricing.py 从内部目录价表生成, 生效日历史区间语义 [from, 下一条 from))
-    # 按模型维度与厂商无关; 新模型上线在源表维护后重跑本脚本, 或直接增补此处
+    # Model catalog prices (public information, 1 Credit = 1 CNY; unit Credit / million tokens = CNY / thousand tokens x 1000;
+    # generated by release/build_pricing.py from the internal catalog price table, with effective-date history using interval semantics [from, next from))
+    # per model and independent of the vendor; after a new model goes live, maintain it in the source table and re-run that script, or add it here directly
     "MiniMax-M3": [{"from": "2026-07-01", "input": 7.92, "cached": 1.58, "output": 31.7}],
     "MiniMax-M3.1-Flash": [{"from": "2026-11-09", "input": 1, "cached": 0.1, "output": 4}],
     "MiniMax-M4": [{"from": "2026-12-08", "input": 5, "cached": 0.3, "output": 20}],
@@ -470,8 +470,8 @@ CATALOG_PRICES = {
 
 
 def _catalog_model_for(model_label, catalog):
-    """VMP 模型 label -> 目录模型名: 精确命中目录键, 或 '厂商/' 前缀 + 目录键结尾;
-    目录外模型返回 None (credit=null 降级)"""
+    """VMP model label -> catalog model name: exactly hits the catalog key, or the 'vendor/' prefix + the catalog key as the suffix;
+    models outside the catalog return None (degrading to credit=null)"""
     if model_label in catalog:
         return model_label
     for key in catalog:
@@ -481,8 +481,8 @@ def _catalog_model_for(model_label, catalog):
 
 
 def _price_on(hist, date_str):
-    """价格/折扣生效区间查询: 最后一条 from <= 当天的记录; 无条目返回 None。
-    区间语义 [from, 下一条 from)"""
+    """Price/discount effective-interval lookup: the last record with from <= that day; returns None if there is no entry.
+    Interval semantics [from, next from)"""
     result = None
     for entry in hist:
         if entry["from"] <= date_str:
@@ -493,13 +493,13 @@ def _price_on(hist, date_str):
 
 
 def _catalog_price_on(catalog, cat_model, date_str):
-    """某天生效的目录价 (input, cached, output) 三元组; 无条目返回 None"""
+    """The (input, cached, output) triple of catalog prices in effect on a day; returns None if there is no entry"""
     e = _price_on(catalog.get(cat_model, []), date_str)
     return (e["input"], e["cached"], e["output"]) if e else None
 
 
 def _discount_path():
-    """折扣表路径: DISCOUNT_FILE 环境变量 > 与本模块同目录 discount.json"""
+    """Discount table path: the DISCOUNT_FILE environment variable > discount.json in the same directory as this module"""
     explicit = os.environ.get("DISCOUNT_FILE", "").strip()
     if explicit:
         return explicit
@@ -507,14 +507,14 @@ def _discount_path():
 
 
 def load_discounts():
-    """读取厂商×模型折扣表; 缺失/损坏返回 {} (所有模型 credit=null, 面板显示 --)。
-    结构: {"<provider>": {"<目录模型>": [{"from": "YYYY-MM-DD", "factor": x}, ...]}}
-    按生效日升序; _comment 键自动忽略。折扣率不出本模块"""
+    """Read the vendor x model discount table; when missing/corrupt returns {} (all models credit=null, the panel shows --).
+    Structure: {"<provider>": {"<catalog model>": [{"from": "YYYY-MM-DD", "factor": x}, ...]}}
+    in ascending order of effective date; the _comment key is ignored automatically. Discount rates never leave this module"""
     try:
         with open(_discount_path(), "r", encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
-        print(f"[warn] discount 折扣表不可用 ({e}), 所有模型 credit 将返回 null", flush=True)
+        print(f"[warn] discount table unavailable ({e}), credit will be null for all models", flush=True)
         return {}
     out = {}
     for provider, models in raw.items():
@@ -536,18 +536,18 @@ def load_discounts():
 
 
 def _discount_on(discounts, provider, cat_model, date_str):
-    """某天生效的折扣系数; 无条目返回 None (不默认原价, 防止漏维护静默按原价计量)"""
+    """The discount coefficient in effect on a day; returns None if there is no entry (never defaults to the list price, to prevent a missing maintenance from silently metering at the list price)"""
     e = _price_on(discounts.get(provider, {}).get(cat_model, []), date_str)
     return e["factor"] if e else None
 
 
 def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
-    """窗口 Credit 分项: 逐日 Σ (未命中×input + 命中×cached + 输出×output) × 折扣 ÷ 百万,
-    目录价与折扣各自按当日生效值分段求和。providers 为 VMP 模型 label -> provider。
-    返回 {"total", "input", "cached", "output", "daily":[{date, credit, input, cached, output}]}
-    (单位 Credit); daily 与入参 daily_rows 等长, 某天无生效目录价/折扣时该天 credit=None
-    (面板据此断线而非按旧系数回退)。目录外模型 / 全窗口无折扣条目 / 无 provider 归属
-    返回 None (面板 --)"""
+    """Window Credit breakdown: per day sum of (miss x input + hit x cached + output x output) x discount / million,
+    with the catalog price and the discount each summed in segments by their value in effect that day. providers is the VMP model label -> provider.
+    Returns {"total", "input", "cached", "output", "daily":[{date, credit, input, cached, output}]}
+    (unit Credit); daily has the same length as the input daily_rows, and when a day has no effective catalog price/discount that day's credit=None
+    (the panel breaks the line accordingly instead of falling back to the old coefficients). Models outside the catalog / no discount entry in the whole window / no provider attribution
+    return None (the panel shows --)"""
     cat_model = _catalog_model_for(model_label, catalog)
     provider = providers.get(model_label)
     if not cat_model or not provider:
@@ -573,11 +573,11 @@ def credit_for_daily(catalog, discounts, providers, model_label, daily_rows):
     return agg if has else None
 
 
-# ---------------------------------------------------------------- PromQL 查询编排
+# ---------------------------------------------------------------- PromQL query orchestration
 
 
 def vmp_totals(consumer, window, auth=None):
-    """窗口合计: 四类 token + 请求数 (Gauge 用 sum_over_time)"""
+    """Window totals: four categories of tokens + request count (Gauges use sum_over_time)"""
     w = window_span(window)
     totals = {}
     for key, metric in METRICS:
@@ -590,8 +590,8 @@ COMPARE_LABEL = {"today": "yesterday", "week": "prev_week", "month": "prev_month
 
 
 def _prev_eval_ts(window):
-    """环比基准时刻: today -> 昨日同刻; week -> 上周同刻; month -> 上月同刻
-    (日号超出上月天数时钳到上月末, 如 3/31 -> 2/28)"""
+    """Period-over-period baseline moment: today -> the same moment yesterday; week -> the same moment last week; month -> the same moment last month
+    (when the day number exceeds the number of days in the previous month, clamp to the end of the previous month, e.g. 3/31 -> 2/28)"""
     now = now_ts()
     if window == "today":
         return now - 86400
@@ -604,8 +604,8 @@ def _prev_eval_ts(window):
 
 
 def vmp_totals_prev(consumer, window, auth=None):
-    """上一等长日历周期合计 (环比基准): 窗口宽相同, 评估点回移一个周期。
-    today → 昨日同时段; week → 上周同时段; month → 上月同时段"""
+    """Totals of the previous calendar period of equal length (period-over-period baseline): the window width is the same, the evaluation point moves back by one period.
+    today → the same time span yesterday; week → the same time span last week; month → the same time span last month"""
     w = window_span(window)
     ts = _prev_eval_ts(window)
     totals = {}
@@ -616,13 +616,13 @@ def vmp_totals_prev(consumer, window, auth=None):
 
 
 def _daily_one(consumer, day_start_ts, eval_ts, window, key, metric, auth):
-    """单日单指标: sum_over_time 在 VMP 服务端聚合 (不用 query_range 大 step)"""
+    """A single metric on a single day: sum_over_time aggregated on the VMP server side (query_range with a large step is not used)"""
     q = f'sum(sum_over_time({metric}{{consumer="{esc(consumer)}"}}[{window}]))'
     return day_start_ts, key, _vector_value(vmp_instant(q, eval_ts, auth))
 
 
 def vmp_daily(consumer, days, auth=None):
-    """近 N 个本地日桶。历史天: [1d]@次日零点; 当日: [至今]@now (部分数据)"""
+    """The last N local-day buckets. Past days: [1d]@next midnight; the current day: [until now]@now (partial data)"""
     now = now_ts()
     today0 = today_start_ts(now)
     day_starts = [today0 - i * 86400 for i in range(days - 1, -1, -1)]
@@ -630,7 +630,7 @@ def vmp_daily(consumer, days, auth=None):
     with ThreadPoolExecutor(max_workers=DAILY_QUERY_WORKERS) as pool:
         futs = []
         for ds in day_starts:
-            # 当日传 eval_ts=None + 动态窗口; 历史天传次日零点 + [1d]
+            # for the current day pass eval_ts=None + a dynamic window; for past days pass next midnight + [1d]
             eval_ts, window = (None, today_span()) if ds == today0 else (ds + 86400, "1d")
             for key, metric in METRICS:
                 futs.append(pool.submit(_daily_one, consumer, ds, eval_ts, window, key, metric, auth))
@@ -649,13 +649,13 @@ def vmp_daily(consumer, days, auth=None):
             "cached_tokens": round(cached),
             "cache_hit_rate": round(cached / req, 4) if req else None,
             "request_count": round(results.get((ds, "request_count"), 0.0)),
-            "complete": ds < today0,  # 当日未完结标记 (面板据此降透明度)
+            "complete": ds < today0,  # marker for an unfinished current day (the panel lowers the opacity accordingly)
         })
     return rows
 
 
 def _vector_pairs(result):
-    """instant vector -> [(model, provider, value)]; 缺 label 的序列跳过"""
+    """instant vector -> [(model, provider, value)]; series missing a label are skipped"""
     out = []
     for r in result:
         labels = r.get("metric", {})
@@ -667,15 +667,15 @@ def _vector_pairs(result):
 
 
 def _bucket_pair_one(consumer, bucket_ts, eval_ts, window, key, metric, auth):
-    """单桶 (日/小时) 单指标按 model+provider 拆分, 供逐日/逐时 Credit 计量"""
+    """A single metric of a single bucket (day/hour) split by model+provider, for per-day/per-hour Credit metering"""
     q = f'sum by (model, provider) (sum_over_time({metric}{{consumer="{esc(consumer)}"}}[{window}]))'
     return bucket_ts, key, _vector_pairs(vmp_instant(q, eval_ts, auth))
 
 
 def _credit_for_pairs(groups, date):
-    """按 (model, provider) 分组计算某桶 Credit (Credit, has_price)。
+    """Compute the Credit of a bucket per (model, provider) group (Credit, has_price).
     groups: {(model, provider): {req_tokens, rsp_tokens, cached_tokens}};
-    目录外/无折扣的分组跳过; has_price=False 表示该桶无可计价分组 (与空桶区分)"""
+    Groups outside the catalog / without a discount are skipped; has_price=False means the bucket has no priceable group (distinguished from an empty bucket)"""
     credit = 0.0
     has = False
     for (model, provider), vals in groups.items():
@@ -697,12 +697,12 @@ def _credit_for_pairs(groups, date):
 
 
 def vmp_daily_credit(consumer, days, auth=None):
-    """近 N 个本地日 (UTC+8) 的逐日 Credit, 日期范围与 /v1/usage/daily 完全一致。
-    逐日按 model+provider 分组, 以当日生效目录价 × 厂商折扣计量。
-    空日 (无任何流量) 返回 credit=0.0, 与 daily 的 token 0 对齐、折线连续;
-    有流量但没有任何可计价分组时返回 None (面板断线)。查询数 = 天 × 3, 与 by-model
-    的逐日明细同源, 但不需要额外查 request_count / provider 映射。
-    provider 取 VMP label (中文名, 即折扣表厂商键), 同一模型多 provider 时分别计量"""
+    """Per-day Credit for the last N local days (UTC+8), with exactly the same date range as /v1/usage/daily.
+    Grouped by model+provider per day, metered at the catalog price in effect that day x vendor discount.
+    An empty day (no traffic at all) returns credit=0.0, aligned with daily's token 0 and keeping the line continuous;
+    when there is traffic but no priceable group at all, returns None (the panel breaks the line). The number of queries = days x 3, from the same source as the per-day
+    details of by-model, but without needing extra queries of request_count / the provider mapping.
+    provider takes the VMP label (the Chinese name, i.e. the vendor key of the discount table); when one model has several providers they are metered separately"""
     today0 = today_start_ts()
     day_starts = [today0 - i * 86400 for i in range(days - 1, -1, -1)]
     metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens", "cached_tokens")]
@@ -724,16 +724,16 @@ def vmp_daily_credit(consumer, days, auth=None):
             for model, provider, val in cells.get((ds, key), []):
                 groups.setdefault((model, provider), {})[key] = val
         credit, has = _credit_for_pairs(groups, fmt_date(ds))
-        # 空日 = 确定 0 Credit (与 token 0 对齐); 有流量但无价目才断线
+        # an empty day = a definite 0 Credit (aligned with token 0); the line breaks only when there is traffic but no price entry
         out.append({"date": fmt_date(ds), "credit": credit if (has or not groups) else None})
     return out
 
 
 def vmp_hourly_credit(consumer, hours, auth=None):
-    """近 N 个小时桶 (整点对齐) + 当前未完结小时的逐时 Credit; ts 与 /v1/usage/hourly 对齐。
-    历史整点桶用 [1h]@桶末整点, 当前小时用 [已过分钟]@now; 逐桶按 model+provider
-    分组, 以该小时所在本地日的生效目录价 × 厂商折扣计量。空桶 (无任何流量) 返回
-    credit=0.0 与 token 0 对齐; 有流量但无可计价分组时返回 None (面板断线)"""
+    """Per-hour Credit of the last N hour buckets (aligned to whole hours) + the current unfinished hour; ts is aligned with /v1/usage/hourly.
+    Past whole-hour buckets use [1h]@the bucket's end hour, the current hour uses [elapsed minutes]@now; bucket by bucket, grouped by model+provider,
+    metered at the catalog price in effect on the local day of that hour x vendor discount. An empty bucket (no traffic at all) returns
+    credit=0.0 aligned with token 0; when there is traffic but no priceable group, returns None (the panel breaks the line)"""
     now = now_ts()
     hour0 = now - (now % 3600)
     start = hour0 - (hours - 1) * 3600
@@ -747,7 +747,7 @@ def vmp_hourly_credit(consumer, hours, auth=None):
                 eval_ts, window = bs + 3600, "1h"
             else:
                 span_min = max((now - hour0) // 60, 1)
-                if span_min <= 1:  # 整点刚过 1 分钟内不补, 与 vmp_hourly 一致
+                if span_min <= 1:  # within 1 minute after the top of the hour, do not fill in, consistent with vmp_hourly
                     bs += 3600
                     continue
                 eval_ts, window = None, f"{span_min}m"
@@ -772,16 +772,16 @@ def vmp_hourly_credit(consumer, hours, auth=None):
 
 
 def vmp_breakdown(consumer, window, label, auth=None):
-    """by-model / by-provider 拆分。provider label 直接是中文名, 无需映射
-    cached_tokens: 输入中的缓存命中部分 (OpenAI 规范 req_tokens 含缓存命中),
-    面板据此拆出 输入(未命中) = req_tokens - cached_tokens 分别计量"""
+    """by-model / by-provider split. The provider label is directly the Chinese name, no mapping needed
+    cached_tokens: the cache-hit part of the input (OpenAI convention: req_tokens includes cache hits),
+    from which the panel splits out input (miss) = req_tokens - cached_tokens, metered separately"""
     w = window_span(window)
     base = f'{{consumer="{esc(consumer)}"}}[{w}]'
     req = _vector_by(vmp_instant(f"sum by ({label}) (sum_over_time(req_tokens{base}))", auth=auth), label)
     rsp = _vector_by(vmp_instant(f"sum by ({label}) (sum_over_time(rsp_tokens{base}))", auth=auth), label)
     cached = _vector_by(vmp_instant(f"sum by ({label}) (sum_over_time(req_cached_tokens{base}))", auth=auth), label)
     count = _vector_by(vmp_instant(f"sum by ({label}) (sum_over_time(request_count{base}))", auth=auth), label)
-    # 多模型无数据时返回空序列, data 为空, 面板显示"暂无调用记录"
+    # when multiple models have no data, return an empty series with empty data, and the panel shows "No calls yet"
     keys = sorted(set(req) | set(rsp), key=lambda k: req.get(k, 0) + rsp.get(k, 0), reverse=True)
     grand = sum(req.get(k, 0) + rsp.get(k, 0) for k in keys)
     return [
@@ -799,15 +799,15 @@ def vmp_breakdown(consumer, window, label, auth=None):
 
 
 def _model_daily_one(consumer, ds, eval_ts, window, key, metric, auth):
-    """单日单指标按 model 拆分 (instant + sum_over_time, 口径同 vmp_daily)"""
+    """A single metric of a single day split by model (instant + sum_over_time, same semantics as vmp_daily)"""
     q = f'sum by (model) (sum_over_time({metric}{{consumer="{esc(consumer)}"}}[{window}]))'
     return ds, key, _vector_by(vmp_instant(q, eval_ts, auth), "model")
 
 
 def vmp_model_daily(consumer, window, auth=None):
-    """窗口内 逐日 × 逐模型 的 req/rsp/cached tokens (服务端 Credit 分段计量 +
-    旧面板按日生效系数分段自算共用同一份数据)。
-    历史天 [1d]@次日零点; 当日 [至今]@now; 无流量日补 0, 日期逐日连续。"""
+    """Per-day x per-model req/rsp/cached tokens within the window (shared by server-side segmented Credit metering +
+    the old panel's own computation with per-day effective coefficients, using one and the same data).
+    Past days [1d]@next midnight; the current day [until now]@now; days without traffic are filled with 0, with dates continuous day by day."""
     today0 = today_start_ts()
     day_starts = window_day_starts(window)
     metrics = [(k, m) for k, m in METRICS if k in ("req_tokens", "rsp_tokens", "cached_tokens")]
@@ -841,8 +841,8 @@ def vmp_model_daily(consumer, window, auth=None):
 
 
 def vmp_ttft(consumer, hours, group_by, auth=None):
-    """per-model/provider TTFT。ttft_avg_ms 是每分钟均值, 窗口内按分钟等权平均;
-    samples_min = 分钟样本数。按请求加权需 VMP recording rule (二期)"""
+    """per-model/provider TTFT. ttft_avg_ms is a per-minute mean, averaged with equal weights per minute within the window;
+    samples_min = number of minute samples. Request-weighted aggregation needs a VMP recording rule (phase 2)"""
     base = f'{{consumer="{esc(consumer)}"}}[{hours}h]'
     ttft = _vector_by(
         vmp_instant(f"sum by ({group_by}) (avg_over_time({TTFT_METRIC}{base}))", auth=auth), group_by
@@ -857,12 +857,12 @@ def vmp_ttft(consumer, hours, group_by, auth=None):
 
 
 def vmp_hourly(consumer, hours, auth=None):
-    """近 N 个小时桶 (整点对齐) + 当前未完结小时。每桶 = 该小时四指标合计。
-    历史整点桶用 query_range sum_over_time([1h]) step=1h (每步独立全窗口聚合);
-    当前未完结小时用动态窗口 instant 补; 无流量小时补 0, 保证横轴逐小时连续"""
+    """The last N hour buckets (aligned to whole hours) + the current unfinished hour. Each bucket = the four-metric total of that hour.
+    Past whole-hour buckets use query_range sum_over_time([1h]) step=1h (each step independently aggregates the full window);
+    the current unfinished hour is filled with a dynamic-window instant query; hours without traffic are filled with 0, so the x-axis is continuous hour by hour"""
     now = now_ts()
-    hour0 = now - (now % 3600)  # 当前小时起点
-    start = hour0 - (hours - 1) * 3600  # 最早桶起点
+    hour0 = now - (now % 3600)  # start of the current hour
+    start = hour0 - (hours - 1) * 3600  # start of the earliest bucket
     buckets = {}
     if hour0 >= start + 3600:
         for key, metric in METRICS:
@@ -872,13 +872,13 @@ def vmp_hourly(consumer, hours, auth=None):
             for ts, val in values:
                 buckets.setdefault(int(float(ts)) - 3600, {})[key] = float(val)
     span_min = max((now - hour0) // 60, 1)
-    if span_min > 1:  # 整点刚过 1 分钟内不补, 避免空桶
+    if span_min > 1:  # within 1 minute after the top of the hour, do not fill in, to avoid an empty bucket
         for key, metric in METRICS:
             q = f'sum(sum_over_time({metric}{{consumer="{esc(consumer)}"}}[{span_min}m]))'
             buckets.setdefault(hour0, {})[key] = _vector_value(vmp_instant(q, auth=auth))
     rows = []
     bs = start
-    while bs <= hour0:  # 从最早桶到当前小时逐桶输出 (缺失置 0)
+    while bs <= hour0:  # output bucket by bucket from the earliest bucket to the current hour (missing ones set to 0)
         b = buckets.get(bs, {})
         rows.append({
             "ts": bs,
@@ -886,16 +886,16 @@ def vmp_hourly(consumer, hours, auth=None):
             "rsp_tokens": round(b.get("rsp_tokens", 0.0)),
             "cached_tokens": round(b.get("cached_tokens", 0.0)),
             "request_count": round(b.get("request_count", 0.0)),
-            "complete": bs < hour0,  # 当前小时未完结标记
+            "complete": bs < hour0,  # marker for the unfinished current hour
         })
         bs += 3600
     return rows
 
 
 def vmp_model_providers(consumer, window, auth=None):
-    """窗口内 model -> provider 映射 (同一 model 多 provider 时取流量最大者)。
-    provider 为 VMP provider label 中文名 (火山/智谱/...), 即折扣表的厂商键。
-    Credit 计量按 厂商×目录模型 取折扣, 归属从 VMP 查询天然获得, 无需 id 前缀约定"""
+    """The model -> provider mapping within the window (when one model has several providers, take the one with the most traffic).
+    provider is the Chinese name of the VMP provider label (火山/智谱/...), i.e. the vendor key of the discount table.
+    Credit metering takes the discount per vendor x catalog model, and the attribution comes naturally from the VMP query, with no id-prefix convention needed"""
     w = window_span(window)
     q = f'sum by (model, provider) (sum_over_time(request_count{{consumer="{esc(consumer)}"}}[{w}]))'
     result = vmp_instant(q, auth=auth)
@@ -909,7 +909,7 @@ def vmp_model_providers(consumer, window, auth=None):
     return {m: p for m, (p, _) in best.items()}
 
 
-# ---------------------------------------------------------------- 缓存
+# ---------------------------------------------------------------- Cache
 
 
 class TTLCache:
@@ -930,7 +930,7 @@ class TTLCache:
         return None
 
     def set(self, key, payload):
-        if len(self._store) > 2000:  # 容量上限, 防内存膨胀
+        if len(self._store) > 2000:  # capacity cap, to prevent memory bloat
             self._store.clear()
         self._store[key] = (time.time(), payload)
 
@@ -938,8 +938,8 @@ class TTLCache:
 CACHE = TTLCache(CACHE_TTL) if CACHE_TTL > 0 else None
 
 
-# ---------------------------------------------------------------- Mock 数据
-# 数值量级与 2026-09-05 线上 B 版快照一致, 模型/供应商名贴合真实目录
+# ---------------------------------------------------------------- Mock data
+# The magnitudes are consistent with the 2026-09-05 online B-version snapshot; model/provider names match the real catalog
 
 MOCK_MODELS = [
     # (model, provider, req_tokens, rsp_tokens, request_count, ttft_ms, samples_min, cached_tokens)
@@ -948,7 +948,7 @@ MOCK_MODELS = [
     ("glm-5.2", "智谱", 925708, 198445, 50, 959.8, 318, 184930),
     ("qwen3.7-max", "百炼", 281275, 114634, 161, 1342.5, 79, 52310),
     ("MiniMax-M3", "稀宇", 180253, 40469, 88, 812.4, 120, 27460),
-    ("hy3", "火山", 90000, 30000, 30, 500.0, 60, 10000),  # 无价目条目, 验证 credit=null 降级
+    ("hy3", "火山", 90000, 30000, 30, 500.0, 60, 10000),  # no price entry, verifies the credit=null degradation
 ]
 
 MOCK_DAILY_BASE = {
@@ -958,8 +958,8 @@ MOCK_DAILY_BASE = {
     "request_count": 160,
 }
 
-# mock 目录价 (假数据): 与 MOCK_MODELS 模型对齐, 含 2026-10-20 目录价变更 (验证分段);
-# hy3 故意不在目录 (目录外模型, 验证 credit=null 降级)
+# mock catalog prices (fake data): aligned with the MOCK_MODELS models, including the 2026-10-20 catalog price change (to verify segmentation);
+# hy3 is deliberately not in the catalog (a model outside the catalog, to verify the credit=null degradation)
 MOCK_CATALOG = {
     "deepseek-v4-pro":     [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
     "doubao-seed-2.1-pro": [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
@@ -969,26 +969,26 @@ MOCK_CATALOG = {
     "MiniMax-M3":          [{"from": "2026-08-01", "input": 1.00, "cached": 0.20, "output": 3.00}],
 }
 
-# mock 折扣表: 全部 1.0 (无折扣语义), 不携带任何真实折扣信息; 厂商键=VMP provider label
+# mock discount table: all 1.0 (no-discount semantics), carrying no real discount information; vendor key = VMP provider label
 MOCK_DISCOUNT = {
     "火山":  {"deepseek-v4-pro": [{"from": "2026-08-01", "factor": 1.00}],
              "doubao-seed-2.1-pro": [{"from": "2026-08-01", "factor": 1.00}]},
     "智谱":  {"glm-5.2": [{"from": "2026-08-01", "factor": 1.00}]},
     "百炼":  {"qwen3.7-max": [{"from": "2026-08-01", "factor": 1.00}]},
     "稀宇":  {"MiniMax-M3": [{"from": "2026-08-01", "factor": 1.00}]},
-    # 目录外模型 (hy3) 无条目 -> credit 恒为 None
+    # the model outside the catalog (hy3) has no entry -> credit is always None
 }
 
 
 def _mock_day_value(metric, day_ts):
-    """某天某指标的总量 (按天确定性抖动 ±20%)"""
+    """The total of a metric on a day (deterministic jitter of ±20% by day)"""
     jitter = ((day_ts // 86400) % 5 - 2) * 0.1
     return MOCK_DAILY_BASE[metric] * (1 + jitter)
 
 
 def _mock_window_days(q):
-    """PromQL 动态窗口 [XdYhZm] -> 天数 (浮点, 下限 1 分钟); 无动态窗口返回 None"""
-    span = re.search(r"\[(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?\]", q)  # 形如 4d17h30m / 9h30m / 45m
+    """PromQL dynamic window [XdYhZm] -> days (float, lower bound 1 minute); returns None when there is no dynamic window"""
+    span = re.search(r"\[(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?\]", q)  # of the form 4d17h30m / 9h30m / 45m
     if not span or not any(span.groups()):
         return None
     minutes = int(span.group(1) or 0) * 1440 + int(span.group(2) or 0) * 60 + int(span.group(3) or 0)
@@ -996,13 +996,13 @@ def _mock_window_days(q):
 
 
 def _mock_vmp_get(path, params):
-    """按 PromQL 形态伪造 VMP 返回 (仅供本地开发)"""
+    """Fake the VMP return according to the PromQL shape (for local development only)"""
     q = params.get("query", "")
     eval_ts = int(float(params.get("time", now_ts())))
     by_provider = "by (provider)" in q
     by_label = "sum by" in q
 
-    # TTFT: avg_over_time -> 各 label 的分钟均值; count_over_time -> 分钟样本数
+    # TTFT: avg_over_time -> per-minute mean for each label; count_over_time -> number of minute samples
     if "avg_over_time" in q or "count_over_time" in q:
         is_avg = "avg_over_time" in q
         rows = []
@@ -1024,7 +1024,7 @@ def _mock_vmp_get(path, params):
     if metric is None:
         return []
 
-    # range query (hourly 用): 按 step 逐桶返回矩阵, 每小时确定性抖动 ±20%
+    # range query (used by hourly): return a matrix bucket by bucket according to step, with deterministic jitter of ±20% per hour
     if "start" in params and "end" in params:
         start, end, step = (int(float(params[k])) for k in ("start", "end", "step"))
         values = []
@@ -1035,13 +1035,13 @@ def _mock_vmp_get(path, params):
             ts += step
         return [{"metric": {}, "values": values}]
 
-    # sum by (model|provider) 拆分: [1d]+time -> 历史整日 (日级抖动, 与 _mock_day_value 同步);
-    # 动态窗口 -> 按窗口时长等比缩放 (窗口合计与逐日明细自洽)
+    # sum by (model|provider) split: [1d]+time -> a past whole day (day-level jitter, in sync with _mock_day_value);
+    # dynamic window -> scaled proportionally to the window duration (the window total is consistent with the per-day details)
     if by_label:
         if "[1d]" in q and "time" in params:
             factor = 1 + (((eval_ts - 86400) // 86400) % 5 - 2) * 0.1
         elif "[1h]" in q and "time" in params:
-            # 与 ungrouped 分时 range 查询的逐小时抖动一致 (ts 为桶末整点)
+            # consistent with the per-hour jitter of the ungrouped hourly range query (ts is the end hour of the bucket)
             factor = (1 + ((eval_ts // 3600) % 5 - 2) * 0.1) / 24
         else:
             factor = _mock_window_days(q) or 1.0
@@ -1077,7 +1077,7 @@ def _mock_vmp_get(path, params):
                 ]
         return rows
 
-    # 单指标总量: [1d]+time -> 指定日; 其余动态窗口 (d/h/m 组合) -> 按窗口时长等比缩放
+    # single-metric total: [1d]+time -> the specified day; other dynamic windows (d/h/m combinations) -> scaled proportionally to the window duration
     if "[1d]" in q and "time" in params:
         return [{"metric": {}, "value": [eval_ts, f"{_mock_day_value(metric, eval_ts - 86400):.1f}"]}]
     elapsed = _mock_window_days(q)
@@ -1093,7 +1093,7 @@ if MOCK_MODE:
         return _mock_vmp_get(path, params)
 
 
-# ---------------------------------------------------------------- 端点实现
+# ---------------------------------------------------------------- Endpoint implementations
 
 
 def _maybe_mock_flag(payload):
@@ -1104,8 +1104,8 @@ def _maybe_mock_flag(payload):
 
 def endpoint_summary(consumer, params, auth):
     window = get_window(params)
-    window_span(window)  # 校验
-    # 当前窗口与上一等长周期并发查询, 供面板展示环比
+    window_span(window)  # validate
+    # query the current window and the previous period of equal length concurrently, for the panel to show period-over-period
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_cur = pool.submit(vmp_totals, consumer, window, auth)
         f_prev = pool.submit(vmp_totals_prev, consumer, window, auth)
@@ -1159,9 +1159,9 @@ def endpoint_daily_credit(consumer, params, auth):
 
 def endpoint_by_model(consumer, params, auth):
     window = get_window(params)
-    window_span(window)  # 校验
-    # 窗口合计 + 逐日明细 + 厂商归属 三路并发: 逐日明细供服务端按日生效价分段计量
-    # Credit, 也随响应下发供旧面板按日生效系数自算 (新面板只读行级 credit)
+    window_span(window)  # validate
+    # window total + per-day details + vendor attribution in three concurrent queries: the per-day details let the server meter
+    # Credit in segments by the price in effect each day, and are also delivered with the response for the old panel's own computation with per-day effective coefficients (the new panel only reads the row-level credit)
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_rows = pool.submit(vmp_breakdown, consumer, window, "model", auth)
         f_daily = pool.submit(vmp_model_daily, consumer, window, auth)
@@ -1174,8 +1174,8 @@ def endpoint_by_model(consumer, params, auth):
         r["credit"] = bd["total"] if bd else None
         r["credit_breakdown"] = {"input": bd["input"], "cached": bd["cached"],
                                  "output": bd["output"]} if bd else None
-        # 逐日 Credit 随 daily 行一起下发 (面板趋势图叠加每日 Credit 折线用);
-        # bd 为 None (目录外/无折扣) 时不加字段, 保持旧后端响应形状供面板走系数回退
+        # the per-day Credit is delivered together with the daily rows (used by the panel's trend chart to overlay the daily Credit line);
+        # when bd is None (outside the catalog / no discount), no field is added, keeping the old backend response shape so the panel takes the coefficient fallback
         if bd:
             by_date = {d["date"]: d["credit"] for d in bd["daily"]}
             for row in daily:
@@ -1189,7 +1189,7 @@ def endpoint_by_model(consumer, params, auth):
 
 def endpoint_by_provider(consumer, params, auth):
     window = get_window(params)
-    window_span(window)  # 校验
+    window_span(window)  # validate
     return _maybe_mock_flag({
         "object": "list",
         "window": window,
@@ -1201,7 +1201,7 @@ def endpoint_performance(consumer, params, auth):
     hours = parse_int(params, "hours", 24, 1, MAX_PERFORMANCE_HOURS)
     group_by = params.get("group_by", ["model"])[0]
     if group_by not in ("model", "provider"):
-        raise ApiError(400, "group_by 必须是: model, provider", "invalid_group_by")
+        raise ApiError(400, "group_by must be one of: model, provider", "invalid_group_by")
     return _maybe_mock_flag({
         "object": "list",
         "hours": hours,
@@ -1210,8 +1210,8 @@ def endpoint_performance(consumer, params, auth):
 
 
 def resolve_hours(params):
-    """hourly / hourly-credit 共用的桶数解析:
-    显式 hours=N 为近 N 小时滚动; 否则今日 00:00 (UTC+8) -> 当前小时 (分时图默认口径)"""
+    """Bucket count parsing shared by hourly / hourly-credit:
+    an explicit hours=N is a rolling window of the last N hours; otherwise today 00:00 (UTC+8) -> the current hour (the default semantics of the hourly chart)"""
     if params.get("hours", [None])[0]:
         return parse_int(params, "hours", 24, 1, 72)
     now = now_ts()
@@ -1220,8 +1220,8 @@ def resolve_hours(params):
 
 
 def endpoint_hourly(consumer, params, auth):
-    # 默认: 今日 00:00 (UTC+8) -> 当前小时 (分时图口径, 横轴从左到右时间递增);
-    # 显式 hours=N 时为近 N 小时滚动窗口 (调试用)
+    # default: today 00:00 (UTC+8) -> the current hour (hourly chart semantics, the x-axis increases in time from left to right);
+    # an explicit hours=N is a rolling window of the last N hours (for debugging)
     hours = resolve_hours(params)
     return _maybe_mock_flag({
         "object": "list",
@@ -1232,7 +1232,7 @@ def endpoint_hourly(consumer, params, auth):
 
 
 def endpoint_hourly_credit(consumer, params, auth):
-    # ts 与 endpoint_hourly 的桶序列对齐 (同一 resolve_hours 口径)
+    # ts is aligned with the bucket series of endpoint_hourly (the same resolve_hours semantics)
     hours = resolve_hours(params)
     return _maybe_mock_flag({
         "object": "list",
@@ -1255,9 +1255,9 @@ ROUTES = {
 
 
 def endpoint_mock_models(consumer, params, auth):
-    """mock 模式的 /v1/models (仅本地开发, 模拟 functions/models 的响应形状)。
-    qwen3.7-max 系数在 2 天前发生变更 (2.64 -> 3.60), 用于验证面板按日分段计量;
-    生产环境 /v1/models 由独立的 models 函数承担, 不经过本服务"""
+    """/v1/models in mock mode (local development only, simulating the response shape of functions/models).
+    The qwen3.7-max coefficient changed 2 days ago (2.64 -> 3.60), used to verify the panel's per-day segmented metering;
+    in production /v1/models is served by the separate models function and does not go through this service"""
     change_day = fmt_date(today_start_ts() - 2 * 86400)
     today = fmt_date(now_ts())
     histories = {
@@ -1285,7 +1285,7 @@ def endpoint_mock_models(consumer, params, auth):
 if MOCK_MODE:
     ROUTES["/v1/models"] = endpoint_mock_models
 
-# 折扣表启动加载: 仅服务端持有, 折扣不出函数; mock 模式缺文件时内置假数据兜底
+# Load the discount table at startup: held only on the server side, discounts never leave the function; in mock mode, when the file is missing, built-in fake data is the fallback
 DISCOUNTS = load_discounts()
 CATALOG = CATALOG_PRICES
 if MOCK_MODE and not DISCOUNTS:
@@ -1333,7 +1333,7 @@ class Handler(BaseHTTPRequestHandler):
         if not consumer:
             self._send_error(
                 401,
-                "缺少或非法的消费者身份 (missing or malformed consumer identity)",
+                "missing or malformed consumer identity",
                 "missing_consumer",
                 "authentication_error",
             )
@@ -1358,7 +1358,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
             self._send_error(e.status, e.message, e.code, e.err_type)
             return
-        except Exception as e:  # 防御性兜底, 内部细节只进函数日志
+        except Exception as e:  # defensive fallback, internal details go only to the function log
             self._send_error(500, "internal error", "internal", "internal_error")
             print(f"[error] consumer={mask_consumer(consumer)} {type(e).__name__}: {e}", flush=True)
             return
@@ -1373,9 +1373,9 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("VEFAAS_PORT", "8000"))
-    mode = "mock" if MOCK_MODE else ("vmp: " + (VMP_QUERY_URL or "<VMP_QUERY_URL 未配置>"))
+    mode = "mock" if MOCK_MODE else ("vmp: " + (VMP_QUERY_URL or "<VMP_QUERY_URL is not configured>"))
     if not MOCK_MODE and not VMP_QUERY_URL:
-        print("[warn] VMP_QUERY_URL 未配置且非 mock 模式, 所有查询将返回 502", flush=True)
+        print("[warn] VMP_QUERY_URL is not configured and not in mock mode, all queries will return 502", flush=True)
     server = HTTPServer(("0.0.0.0", port), Handler)
     print(f"usage api listening on :{port} ({mode})", flush=True)
     server.serve_forever()

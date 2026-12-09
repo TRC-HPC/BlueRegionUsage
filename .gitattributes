@@ -1,2 +1,2 @@
-# 统一以 LF 存取，避免 Windows 下 autocrlf 产生“幻影改动”
+# Store and check out with LF consistently, to avoid "phantom changes" caused by autocrlf on Windows
 * text=auto eol=lf

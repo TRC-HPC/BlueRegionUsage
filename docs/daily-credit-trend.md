@@ -1,28 +1,28 @@
-# 每日 Credit 用量折线 设计文档
+# Daily Credit Usage Line: Design Document
 
-## 1. 背景与目标
+## 1. Background and goals
 
-Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「每日用量趋势」中直接看到每天的 Credit 消耗；现有面板只有窗口（今日/本周/本月）Credit 总量，逐日明细里只有 Tokens。
+Issue #3 "RFC: I'd like daily Credit usage to be counted per day" asks to see each day's Credit consumption directly in the "Daily usage trend"; the existing panel only has the window (today/this week/this month) Credit total, and the per-day details contain only Tokens.
 
-本次目标：
+Goals of this change:
 
-1. 在现有「每日用量趋势」和「今日分时」图上叠加 Credit 折线，不新增图表卡片、不混用 Tokens 与 Credit 的坐标轴；
-2. **Credit 折线的范围与对应横轴完全一致**：每日趋势为今日默认 14 天 / 本周 / 本月（含跨月日期），今日分时为同一组小时桶；
-3. 不改变现有 Credit KPI、模型明细表、CSV 导出、月度 pacing 卡片的口径与展示。
+1. Overlay a Credit line on the existing "Daily usage trend" and "Hourly today" charts, without adding chart cards and without mixing the Tokens and Credit axes;
+2. **The Credit line's range is exactly the same as its x-axis**: the daily trend covers the default 14 days on Today / this week / this month (including dates across months), and the hourly-today chart covers the same set of hour buckets;
+3. Leave the basis and display of the existing Credit KPI, the model detail table, the CSV export and the monthly pacing card unchanged.
 
-## 2. 取数链路
+## 2. Data-fetching chain
 
-- `/v1/usage/daily?days=N` 提供趋势横轴的 N 天 Tokens（今日默认 `trendDays`，本周/本月为周期天数）。
-- `/v1/usage/by-model?window=month` 的 `daily[].credit` 提供本月 1 日至今的逐日 Credit；面板为月度 pacing 本来就会拉取该数据，但它**不覆盖上月日期**。
-- 为覆盖趋势窗口中的上月日期，新增 `/v1/usage/daily-credit?days=N`：与 `daily` 同日期范围，服务端按 `model + provider` 分组逐日计量 Credit。
-- 面板在 `fetchAll` 中并行请求 `daily` 与 `daily-credit`，两者使用同一个 N；`daily-credit` 失败或旧后端无此端点时，回退 `by-model` 的本月逐日 Credit。
-- `/v1/usage/hourly` 提供今日分时的整点桶；新增 `/v1/usage/hourly-credit?hours=N` 提供**同一组 ts** 的逐时 Credit，仅今日分页请求。
+- `/v1/usage/daily?days=N` provides the Tokens of the N days on the trend's x-axis (on Today the default is `trendDays`; for this week/this month it is the number of days in the period).
+- `daily[].credit` of `/v1/usage/by-model?window=month` provides the per-day Credit from the 1st of this month to today; the panel already fetches this data for the monthly pacing, but it **does not cover dates in the previous month**.
+- To cover dates in the previous month within the trend window, `/v1/usage/daily-credit?days=N` is added: the same date range as `daily`, with the server grouping by `model + provider` and metering Credit per day.
+- In `fetchAll` the panel requests `daily` and `daily-credit` in parallel, using the same N for both; when `daily-credit` fails or an old backend lacks this endpoint, it falls back to the by-month per-day Credit of `by-model`.
+- `/v1/usage/hourly` provides the whole-hour buckets of hourly-today; `/v1/usage/hourly-credit?hours=N` is added to provide the per-hour Credit over **the same ts**, requested only on the Today tab.
 
-## 3. 后端契约
+## 3. Backend contract
 
 ### 3.1 `GET /v1/usage/daily-credit?days=1..31`
 
-响应：
+Response:
 
 ```json
 {
@@ -36,28 +36,28 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 }
 ```
 
-- 日期范围、天数和日切（UTC+8）与 `/v1/usage/daily?days=N` **完全一致**，最后一天为今天（当日为部分数据）；`days` 上限同 `daily` 为 31。
-- 每天按 `sum by (model, provider)` 取 `req_tokens` / `rsp_tokens` / `cached_tokens`，逐组计算：
+- The date range, number of days and day cut-off (UTC+8) are **exactly the same** as `/v1/usage/daily?days=N`, the last day is today (the current day is partial data); the upper limit of `days` is 31, same as `daily`.
+- For each day, `req_tokens` / `rsp_tokens` / `cached_tokens` are taken with `sum by (model, provider)`, and each group is computed as:
 
-  `(未命中 × 输入价 + 命中 × 缓存价 + 输出 × 输出价) × 厂商折扣 ÷ 1e6`
+  `(miss × input price + hit × cached price + output × output price) × vendor discount ÷ 1e6`
 
-  目录价与折扣都取**当天生效值**；`provider` 取 VMP label（中文名，即折扣表厂商键）。同一模型多 provider 时分别计量，不合并后套单一折扣。
-- 空日（完全无流量）返回 `credit=0.0`，与 `/v1/usage/daily` 的 token 0 对齐、折线连续；有流量但没有任何可计价分组（目录外/无折扣/无 provider 归属）时 `credit=null`，面板断线。
-- 查询数 = `N × 3`（三个 token 指标各一次按 model+provider 聚合），不额外查 provider 映射，也不重复 `daily` 的 `request_count` 查询；结果走函数 TTL 缓存。
+  Both the catalog price and the discount take their **values in effect that day**; `provider` takes the VMP label (the Chinese name, i.e. the vendor key of the discount table). When one model has several providers they are metered separately, not merged and then given a single discount.
+- An empty day (no traffic at all) returns `credit=0.0`, aligned with the token 0 of `/v1/usage/daily` and keeping the line continuous; when there is traffic but no priceable group (outside the catalog / no discount / no provider attribution), `credit=null` and the panel breaks the line.
+- Number of queries = `N × 3` (one model+provider aggregation for each of the three token metrics); no extra provider-mapping query, and no repeat of the `request_count` query of `daily`; results go through the function's TTL cache.
 
-### 3.2 `GET /v1/usage/by-model` 的逐日明细（回退路径）
+### 3.2 Per-day details of `GET /v1/usage/by-model` (fallback path)
 
-`data[].daily[]` 每行新增 `credit`：
+Each row of `data[].daily[]` gains `credit`:
 
-- 数字：该日服务端按日生效价目/折扣算好的 Credit；
-- `null`：该日无生效价目/折扣；
-- **字段缺省**：模型整体无价目/折扣（旧后端形状），面板据此走系数回退。
+- A number: that day's Credit computed server-side by the price/discount in effect that day;
+- `null`: that day has no effective price/discount;
+- **Field absent**: the model as a whole has no price/discount (the old backend shape), and the panel takes the coefficient fallback accordingly.
 
-该字段是纯增量，旧面板、opencode 插件忽略即可；`daily-credit` 不可用时面板用它拼出本月 1 日至今的折线。
+This field is purely additive; the old panel and the opencode plugin can simply ignore it; when `daily-credit` is unavailable the panel uses it to assemble the line from the 1st of this month to today.
 
 ### 3.3 `GET /v1/usage/hourly-credit?hours=1..72`
 
-与 `/v1/usage/hourly` **同 ts 序列**的逐时 Credit：
+Per-hour Credit with the **same ts series** as `/v1/usage/hourly`:
 
 ```json
 {
@@ -71,91 +71,91 @@ Issue #3「RFC: 希望能统计每日credit的使用量到每日」希望在「�
 }
 ```
 
-- 默认桶序列与 `hourly` 一致：今日 00:00（UTC+8）→ 当前小时；显式 `hours=N` 为近 N 小时滚动。
-- 历史整点桶用 `[1h]@桶末整点`，当前未完结小时用 `[已过分钟]@now`；逐桶按 `model+provider` 分组，以该小时所在本地日的生效目录价 × 厂商折扣计量。
-- 空桶（无任何流量）返回 `credit=0.0`，与分时 token 0 对齐；有流量但没有任何可计价分组时返回 `credit=null`（面板断线）。
-- 查询数 = 桶数 × 3；结果走函数 TTL 缓存。
+- The default bucket series is the same as `hourly`: today 00:00 (UTC+8) → the current hour; an explicit `hours=N` is a rolling window of the last N hours.
+- Past whole-hour buckets use `[1h]@the bucket's end hour`, and the current unfinished hour uses `[elapsed minutes]@now`; bucket by bucket, grouped by `model+provider`, metered at the catalog price in effect on the local day of that hour × vendor discount.
+- An empty bucket (no traffic at all) returns `credit=0.0`, aligned with the hourly token 0; when there is traffic but no priceable group, it returns `credit=null` (the panel breaks the line).
+- Number of queries = number of buckets × 3; results go through the function's TTL cache.
 
-## 4. 前端实现
+## 4. Frontend implementation
 
-### 4.1 数据源选择
+### 4.1 Data source selection
 
-`app.js` 在 `fetchAll` 中新增 `dailyCredit(days)`，与 `daily(days)` 使用同一个 `trendDays` / 周期天数。
+`app.js` adds `dailyCredit(days)` in `fetchAll`, using the same `trendDays` / number of period days as `daily(days)`.
 
-- 请求成功：`state.cache.creditTrend = data`（允许空数组），`creditTrendPeriod = 当前分页`，并写入本地缓存；
-- 请求失败（含旧后端 404）：`creditTrend = null`，读当前分页的 `dailyCredit` 快照；仍无则 `renderTrendChart` 回退 `by-model` 的本月逐日 Credit；
-- 旧后端 404 属于预期降级，**不触发 Header 的“部分数据加载失败”提示**。
+- Request succeeds: `state.cache.creditTrend = data` (an empty array is allowed), `creditTrendPeriod = the current tab`, and it is written to the local cache;
+- Request fails (including an old backend's 404): `creditTrend = null`, and the `dailyCredit` snapshot of the current tab is read; if there is still none, `renderTrendChart` falls back to the by-month per-day Credit of `by-model`;
+- An old backend's 404 is an expected degradation and **does not trigger the header's "Some data failed to load" notice**.
 
-`renderTrendChart` 的优先级：
+Priority in `renderTrendChart`:
 
-1. `creditTrend` 且分页匹配 → 直接按 `date -> credit` 建映射（与横轴同范围）；
-2. 否则 → `buildDailyCreditMap(state.cache.byModelMonth)`（本月 1 日至今，见 4.3）。
+1. `creditTrend` with a matching tab → build the `date -> credit` map directly (same range as the x-axis);
+2. otherwise → `buildDailyCreditMap(state.cache.byModelMonth)` (from the 1st of this month to today, see 4.3).
 
-回退路径下 Credit 折线仅覆盖本月 1 日至今（折线长度即范围），卡片标题不再显示范围副标题。
+On the fallback path the Credit line covers only the 1st of this month to today (the line's length is the range), and the card title no longer shows a range subtitle.
 
-### 4.2 图表
+### 4.2 Charts
 
-`charts.js` 的 `stackOption()` 增加可选 `opts.credit`：
+`stackOption()` in `charts.js` gains an optional `opts.credit`:
 
-- 仅当至少一天有有效 Credit 时，才追加第三个右侧副轴与 `Credit` 折线；
-- 副轴刻度自适应（小数去尾零、大值收 `k`），Credit 折线与轴刻度用品红色 `#eb2f96`，请求数折线与轴刻度用金色，三轴可区分；
-- tooltip 对 Credit 使用 `F.credit`（两位小数），其它序列仍用完整千分位；
-- 图例 5 项使用短名一屏放下（tooltip 仍显示全称）；极窄屏才回落到 `scroll`；分时图同样处理；
-- `connectNulls: false`：有流量但无价目的日期保持断点；完全无流量的日期为 `0`，折线连续。
+- Only when at least one day has a valid Credit are a third right-hand secondary axis and a `Credit` line added;
+- Secondary-axis ticks adapt (decimals with trailing zeros removed, large values collapsed to `k`); the Credit line and its axis ticks use magenta `#eb2f96`, the request-count line and its axis ticks use gold, so the three axes are distinguishable;
+- The tooltip uses `F.credit` (two decimals) for Credit, while the other series still use the full thousands separators;
+- The 5 legend items use short names so that they fit on one screen (the tooltip still shows the full names); only on extremely narrow screens does it fall back to `scroll`; the hourly chart is handled the same way;
+- `connectNulls: false`: dates with traffic but no price keep a break; dates with no traffic at all are `0`, so the line is continuous.
 
-### 4.3 回退聚合（`buildDailyCreditMap`）
+### 4.3 Fallback aggregation (`buildDailyCreditMap`)
 
-对 `byModelMonth` 的行级 `daily[]` 聚合 `date -> Credit`：
+Aggregate `date -> Credit` over the row-level `daily[]` of `byModelMonth`:
 
-1. `daily[].credit` 为数字 → 直接累加（新后端按当日生效价目/折扣）；
-2. `daily[].credit === null` → 该日断线，且**不回退**旧系数（服务端明确该日无价目）；
-3. 行级 `credit` 为数字但逐日字段缺省（升级前写入的本地缓存）→ 按当日 `total_tokens` 占比分摊窗口总量，保证每日合计与 KPI 一致；
-4. 行级 `credit` 也缺省（旧后端）→ 当日 `total_tokens × 当日生效系数 ÷ 百万`，与 `modelCreditUsage()` 的旧口径回退一致。
+1. `daily[].credit` is a number → accumulate it directly (the new backend, by the price/discount in effect that day);
+2. `daily[].credit === null` → the line breaks for that day, and **there is no fallback** to old coefficients (the server explicitly states that the day has no price);
+3. The row-level `credit` is a number but the per-day field is absent (a local cache written before the upgrade) → apportion the window total by each day's share of `total_tokens`, guaranteeing that the daily sum is consistent with the KPI;
+4. The row-level `credit` is also absent (old backend) → that day's `total_tokens × that day's effective coefficient ÷ one million`, consistent with the old-basis fallback of `modelCreditUsage()`.
 
-### 4.4 竞态与补渲染
+### 4.4 Races and re-rendering
 
-- `daily` 与 `daily-credit` 并发返回；`creditTrend` 在 `handleTrend()` 之前落库，趋势图首次渲染即使用完整范围。
-- 离线预载先读当前分页的 `dailyCredit` 快照，再渲染趋势快照；无快照时走本月 `by-model` 回退。
-- 回退路径下，`byModelMonth` / `/v1/models` 系数晚到后调用 `rerenderTrendWithCredit()` 补画。
-- `state.cache.trendPeriod` / `creditTrendPeriod` 记录所属分页，补画只针对当前分页，避免把上一周期缓存画回。
-- `daily` 失败且无当前周期缓存时清空 `state.cache.trend`，防止后续补画把旧周期数据重新显示。
+- `daily` and `daily-credit` return concurrently; `creditTrend` is persisted before `handleTrend()`, so the first render of the trend chart already uses the full range.
+- Offline preload reads the `dailyCredit` snapshot of the current tab first, then renders the trend snapshot; with no snapshot it takes the this-month `by-model` fallback.
+- On the fallback path, when `byModelMonth` / the `/v1/models` coefficients arrive late, `rerenderTrendWithCredit()` is called to redraw.
+- `state.cache.trendPeriod` / `creditTrendPeriod` record the tab they belong to, and redrawing targets only the current tab, to avoid painting the previous period's cache back.
+- When `daily` fails and there is no cache for the current period, `state.cache.trend` is cleared, preventing a later redraw from showing the old period's data again.
 
-### 4.5 今日分时 Credit
+### 4.5 Hourly-today Credit
 
-- `fetchAll` 在今日分页额外并行请求 `hourly-credit`；它与 `hourly` 使用同一套默认桶序列。
-- `renderHourlyChart` 把 `ts -> credit` 映射传给 `hourlyOption`，复用 `stackOption` 的第三副轴 + 品红折线；图例出现 `Credit`。
-- 旧后端 404 或没有可计价数据时不显示 Credit 线，分时图保持原样；卡片标题不显示额外副标。
-- 空桶返回 `0`，折线在无流量小时贴 0；有流量但无可计价分组的小时为 `null`，折线断点。
+- On the Today tab `fetchAll` additionally requests `hourly-credit` in parallel; it uses the same default bucket series as `hourly`.
+- `renderHourlyChart` passes the `ts -> credit` map to `hourlyOption`, reusing the third secondary axis + magenta line of `stackOption`; `Credit` appears in the legend.
+- On an old backend's 404 or when there is no priceable data the Credit line is not shown and the hourly chart stays as it was; the card title shows no extra subtitle.
+- Empty buckets return `0`, so the line hugs 0 in hours with no traffic; hours with traffic but no priceable group are `null`, and the line breaks there.
 
-## 5. 边界与不改变的行为
+## 5. Boundaries and unchanged behavior
 
-- `daily-credit` 每次加载新增一个请求、`N × 3` 次 VMP 查询；`hourly-credit` 仅在今日分页请求、桶数 × 3 次查询；结果均走函数 TTL 缓存（默认 60s）。
-- 旧后端无 `daily-credit` / `hourly-credit` 端点（404）：面板静默降级（日趋势回退本月 `by-model`，分时只少一条 Credit 线），不提示加载失败；若 `/v1/models` 也无系数，则不显示 Credit 副轴与折线，其它图表正常。
-- 保留 `by-model.daily[].credit` 作为回退路径的逐日数据源；不修改价格/折扣数据，不改变「价目/折扣不出服务端」的约束。
-- 不影响：Credit KPI 与限额提示、月度 pacing 卡片、模型分布、供应商分布、分时图原有 tokens/请求数序列与布局、模型明细表、CSV 导出、模型目录卡。
-- VMP 保留期不足 31 天时，早期日期按 `daily` 端点同样的方式返回空/0，Credit 对应日期为 `0.0`（无流量）。
+- `daily-credit` adds one request and `N × 3` VMP queries per load; `hourly-credit` is requested only on the Today tab, with number of buckets × 3 queries; the results all go through the function's TTL cache (default 60s).
+- When an old backend lacks the `daily-credit` / `hourly-credit` endpoints (404): the panel degrades silently (the daily trend falls back to this month's `by-model`, the hourly chart merely lacks one Credit line) and shows no load-failure notice; if `/v1/models` has no coefficients either, the Credit secondary axis and line are not shown, and the other charts are normal.
+- `by-model.daily[].credit` is kept as the per-day data source of the fallback path; the price/discount data is not modified, and the constraint that "the price list/discounts never leave the server" is unchanged.
+- Not affected: the Credit KPI and limit reminders, the monthly pacing card, the model distribution, the provider distribution, the original tokens/request-count series and layout of the hourly chart, the model detail table, the CSV export, and the model catalog card.
+- When VMP retains fewer than 31 days, earlier dates return empty/0 in the same way as the `daily` endpoint, and Credit for those dates is `0.0` (no traffic).
 
-## 6. 验收清单
+## 6. Acceptance checklist
 
-1. 后端口径：`daily-credit` 与 `daily` 的日期序列完全一致；本月日期的 Credit 与 `by-model.daily[].credit` 求和一致；跨月日期有值；空日为 `0.0`，有流量但无可计价分组为 `null`。
-2. 面板（新后端）：今日 14 天（含上月日期）、本周跨月、本月三种视图下，Credit 折线与横轴同范围；tooltip 显示两位小数；深/浅色主题、窄屏均可用。
-3. 今日分时：`hourly-credit` 与 `hourly` 的 ts 序列一致；空桶 Credit=0、无可计价分组断点；tooltip 两位小数；旧后端 404 时不显示 Credit 线且无错误提示。
-4. 面板（旧后端/404）：不出现“部分数据加载失败”提示；日趋势折线回退到本月 1 日至今；无系数时不出现 Credit 副轴。
-5. 回归：Credit KPI、限额提示、月度 pacing、模型/供应商/分时图、明细表排序、CSV 导出、主题切换无变化。
+1. Backend basis: the date series of `daily-credit` is exactly the same as that of `daily`; the Credit for this month's dates matches the sum of `by-model.daily[].credit`; dates across months have values; an empty day is `0.0`, and one with traffic but no priceable group is `null`.
+2. Panel (new backend): in the three views — Today with 14 days (including dates of the previous month), this week across a month boundary, and this month — the Credit line has the same range as the x-axis; the tooltip shows two decimals; light/dark themes and narrow screens all work.
+3. Hourly today: the ts series of `hourly-credit` matches `hourly`; empty bucket Credit=0, a break where there is no priceable group; tooltip with two decimals; on an old backend's 404 the Credit line is not shown and there is no error notice.
+4. Panel (old backend/404): the "Some data failed to load" notice does not appear; the daily trend line falls back to the 1st of this month to today; with no coefficients the Credit secondary axis does not appear.
+5. Regression: the Credit KPI, limit reminders, monthly pacing, model/provider/hourly charts, detail table sorting, CSV export and theme switching are unchanged.
 
-## 7. 文件改动
+## 7. File changes
 
-| 文件 | 改动 |
+| File | Change |
 |------|------|
-| `functions/ops/vefaas_ops.py` | 新增 `daily-credit` / `hourly-credit` 端点与 `vmp_daily_credit` / `vmp_hourly_credit`；`by-model.daily[]` 写入 `credit`（回退路径） |
-| `panel/js/api.js` | 新增 `dailyCredit(cfg, days)` / `hourlyCredit(cfg)` |
-| `panel/js/app.js` | `fetchAll` 并行取 `daily-credit`（今日再加 `hourly-credit`）；`creditTrend`/`hourlyCredit` 选源与缓存；`buildDailyCreditMap` 回退聚合；趋势/分时图补渲染；移除 Credit 范围副标 |
-| `panel/js/charts.js` | `stackOption`/`trendOption`/`hourlyOption` 支持 Credit 副轴与折线、tooltip 格式化；请求数轴金色刻度、图例短名、第三轴间距自适应 |
-| `panel/index.html` / `panel/css/style.css` | 移除趋势/分时卡片副标与 `.card-sub` 样式 |
-| `opencode-plugin/src/shared.ts` | `by-model` 逐日 `credit` 类型同步 |
-| `README.md` / `docs/credit-quota-design.md` | 功能与口径说明 |
+| `functions/ops/vefaas_ops.py` | Add the `daily-credit` / `hourly-credit` endpoints and `vmp_daily_credit` / `vmp_hourly_credit`; write `credit` into `by-model.daily[]` (fallback path) |
+| `panel/js/api.js` | Add `dailyCredit(cfg, days)` / `hourlyCredit(cfg)` |
+| `panel/js/app.js` | `fetchAll` fetches `daily-credit` in parallel (plus `hourly-credit` on Today); source selection and caching of `creditTrend`/`hourlyCredit`; `buildDailyCreditMap` fallback aggregation; trend/hourly chart re-rendering; remove the Credit range subtitle |
+| `panel/js/charts.js` | `stackOption`/`trendOption`/`hourlyOption` support the Credit secondary axis and line and tooltip formatting; gold ticks on the request-count axis, short legend names, adaptive third-axis spacing |
+| `panel/index.html` / `panel/css/style.css` | Remove the trend/hourly card subtitles and the `.card-sub` style |
+| `opencode-plugin/src/shared.ts` | Sync the type of the `by-model` per-day `credit` |
+| `README.md` / `docs/credit-quota-design.md` | Feature and basis descriptions |
 
-## 8. 修订记录
+## 8. Revision history
 
-- 2026-11-19：面板 Credit 折线可读性优化：请求数轴刻度改用金色、Credit 轴刻度用品红；图例改短名避免 5 项分页；第三轴偏移与右侧留白按请求数刻度宽度自适应；移除「Credit 与横轴同范围」「Credit 逐时」口径副标。
-- 2026-11-17：`daily-credit` 的无流量日由 `null` 改为 `0.0`，与 `daily` 的 token 0 及 `hourly-credit` 空桶口径一致；只有「有流量但无可计价分组」仍返回 `null` 断线。原因：每日趋势横轴包含无调用日，断点会被误读为数据缺失；同时原实现与分时/回退路径行为不一致。
+- 2026-11-19: Readability improvements of the panel's Credit line: the request-count axis ticks switch to gold and the Credit axis ticks to magenta; the legend uses short names to avoid 5 items paginating; the third-axis offset and right margin adapt to the request-count tick width; removed the subtitles "Credit with the same range as the x-axis" and "hourly Credit".
+- 2026-11-17: Days with no traffic in `daily-credit` changed from `null` to `0.0`, consistent with the token 0 of `daily` and the empty buckets of `hourly-credit`; only "has traffic but no priceable group" still returns `null` and breaks the line. Reason: the daily trend's x-axis includes days with no calls, and a break would be misread as missing data; the original implementation was also inconsistent with the hourly/fallback paths.
